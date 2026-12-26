@@ -3,9 +3,11 @@
 import hashlib
 import hmac
 import logging
+import math
 import secrets
 from datetime import datetime, timedelta
 from functools import cache
+from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import Depends, Form, HTTPException, Request, Response
@@ -17,19 +19,32 @@ from app.config import settings
 log = logging.getLogger(__name__)
 
 Who = Literal["family", "operator"]
-LASTS = timedelta(days=14)
-MAX_TRIES, TRIES_WINDOW = 5, timedelta(minutes=15)
+LASTS, KNOWN_LASTS = timedelta(days=14), timedelta(days=365)
+FREE_TRIES, LONGEST_WAIT, FORGET_AFTER = 5, 60, timedelta(hours=1)  # the wait is in seconds
 
+# Wrong tries by login, or by known browser: how many and the last one. Never by address: behind a tunnel
+# everybody has the same one, and a forwarded address can be made up.
 # shortcut: kept in this process, so a restart forgets them; move to Redis if the web app ever runs twice
-attempts: dict[tuple[str, str], list[datetime]] = {}
+attempts: dict[tuple[str, str], tuple[int, datetime]] = {}
+_counting = Lock()
+
+
+@cache
+def _secret() -> str:
+    secret = settings.session_secret.get_secret_value()
+    if not secret:
+        log.warning("SESSION_SECRET is empty: everyone is logged out when the web app restarts")
+    return secret or secrets.token_hex(32)
 
 
 @cache
 def _signer() -> URLSafeSerializer:
-    secret = settings.session_secret.get_secret_value()
-    if not secret:
-        log.warning("SESSION_SECRET is empty: everyone is logged out when the web app restarts")
-    return URLSafeSerializer(secret or secrets.token_hex(32), salt="family page")
+    return URLSafeSerializer(_secret(), salt="family page")
+
+
+def _keyed(purpose: str, text: str) -> str:
+    """Only this server can work it out, so a cookie holding it does not help to guess `text`."""
+    return hmac.new(_secret().encode(), f"{purpose}:{text}".encode(), hashlib.sha256).hexdigest()
 
 
 def password_matches(password: str, stored: str | None) -> bool:
@@ -46,56 +61,78 @@ def password_matches(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(found, wanted) and usable
 
 
-def may_try(request: Request, name: str) -> bool:
-    """Counts this try. False after too many from one address for one name."""
+def _tries_key(request: Request, who: Who, name: str) -> tuple[str, str]:
+    """A browser that was logged in as `name` before has its own count, so strangers cannot make it wait."""
+    known = _read(request, f"{who}_known")
+    return ("known", known["browser"]) if known.get("name") == _keyed("name", name) else (who, name)
+
+
+def seconds_to_wait(request: Request, who: Who, name: str) -> int:
+    """0: this try may go on, and is counted. Otherwise it is refused and not counted."""
     now = clock.now()
-    for key, times in list(attempts.items()):
-        if times[-1] <= now - TRIES_WINDOW:
-            attempts.pop(key, None)
-    times = attempts.setdefault((request.client.host if request.client else "", name), [])
-    if len(times) >= MAX_TRIES:
-        return False
-    times.append(now)
-    return True
+    with _counting:
+        for old in [key for key, (_, last) in attempts.items() if last <= now - FORGET_AFTER]:
+            del attempts[old]
+        key = _tries_key(request, who, name)
+        tries, last = attempts.get(key, (0, now))
+        if tries >= FREE_TRIES:
+            wait = min(2 ** min(tries - FREE_TRIES + 1, 10), LONGEST_WAIT)
+            left = (last + timedelta(seconds=wait) - now).total_seconds()
+            if left > 0:
+                return math.ceil(left)
+        attempts[key] = (tries + 1, now)
+    return 0
 
 
-def forget_tries(request: Request, name: str) -> None:
-    attempts.pop((request.client.host if request.client else "", name), None)
-
-
-def _mark(secret: str) -> str:
-    """Changes with the password, which logs out everyone who used the old one."""
-    return hashlib.sha256(secret.encode()).hexdigest()[:16]
-
-
-def set_cookie(request: Request, response: Response, who: Who, **session) -> None:
+def _set(request: Request, response: Response, cookie: str, lasts: timedelta, **content) -> None:
     https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto"))
-    until = int((clock.now() + LASTS).timestamp())
+    until = int((clock.now() + lasts).timestamp())
     response.set_cookie(
-        who,
-        _signer().dumps({"who": who, "until": until} | session),
-        max_age=int(LASTS.total_seconds()),
+        cookie,
+        _signer().dumps({"who": cookie, "until": until} | content),
+        max_age=int(lasts.total_seconds()),
         httponly=True,
         samesite="lax",
         secure=https,
     )
 
 
-def start_session(request: Request, response: Response, who: Who, secret: str, person_id: int | None = None):
-    set_cookie(request, response, who, csrf=secrets.token_urlsafe(24), mark=_mark(secret), id=person_id)
+def _read(request: Request, cookie: str) -> dict:
+    """{} unless we signed it, as this cookie, and it is not too old."""
+    try:
+        content = _signer().loads(request.cookies.get(cookie, ""))
+    except BadSignature:
+        return {}
+    return content if content["who"] == cookie and content["until"] > clock.now().timestamp() else {}
+
+
+def set_token(request: Request, response: Response, who: Who, csrf: str) -> None:
+    """For the login form: a session without a mark is not logged in."""
+    _set(request, response, who, LASTS, csrf=csrf)
+
+
+def start_session(
+    request: Request, response: Response, who: Who, name: str, secret: str, person_id: int | None = None
+) -> None:
+    """Logged in. The browser stays known after logging out, which only gives it its own count of tries."""
+    with _counting:
+        attempts.pop(_tries_key(request, who, name), None)
+    content = {"csrf": secrets.token_urlsafe(24), "mark": _keyed(who, secret), "id": person_id}
+    _set(request, response, who, LASTS, **content)
+    known = {"name": _keyed("name", name), "browser": secrets.token_urlsafe(16)}
+    _set(request, response, f"{who}_known", KNOWN_LASTS, **known)
 
 
 def read_cookie(request: Request, who: Who) -> dict:
-    """{} unless it is ours, for this page and not too old. One without a mark is not logged in."""
-    try:
-        session = _signer().loads(request.cookies.get(who, ""))
-    except BadSignature:
-        return {}
-    return session if session["who"] == who and session["until"] > clock.now().timestamp() else {}
+    return _read(request, who)
+
+
+def same(one: str, other: str) -> bool:
+    return hmac.compare_digest(one.encode(), other.encode())
 
 
 def token_matches(session: dict, csrf: str) -> bool:
-    return bool(session) and hmac.compare_digest(session["csrf"].encode(), csrf.encode())
+    return bool(session) and same(session["csrf"], csrf)
 
 
 def _go(where: str) -> HTTPException:
@@ -110,7 +147,7 @@ def family(request: Request) -> dict:
             person = tx.execute(
                 "select family_password_hash as hash from people where id = %s", [session["id"]]
             ).fetchone()
-        if person and person["hash"] and session["mark"] == _mark(person["hash"]):
+        if person and person["hash"] and same(session["mark"], _keyed("family", person["hash"])):
             return session
     raise _go("/login")
 
@@ -126,6 +163,6 @@ def operator(request: Request) -> dict:
     if not password:
         raise HTTPException(404)
     session = read_cookie(request, "operator")
-    if session.get("mark") != _mark(password):
+    if not same(session.get("mark", ""), _keyed("operator", password)):
         raise _go("/operator/login")
     return session

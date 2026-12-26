@@ -40,6 +40,7 @@ SAID = {  # shown once after a form; the address only carries the name
     "gone": "That was already finished or cancelled. Nothing was changed.",
     "old_page": "That page was out of date. Nothing was changed. Please try again.",
 }
+TOO_FAST = "Too many tries. Please wait {} seconds and try again."
 
 router = APIRouter()
 templates = Jinja2Templates(FOLDER / "templates")
@@ -107,17 +108,16 @@ def log_in(request: Request, login: Text = "", password: Text = "", csrf: Text =
     login = clean(login)[:200]
     if not auth.token_matches(auth.read_cookie(request, "family"), csrf):
         return _login_page(request, "family", SAID["old_page"], 400)
-    if not auth.may_try(request, login):
-        return _login_page(request, "family", "Too many tries. Please wait 15 minutes.", 429)
+    if wait := auth.seconds_to_wait(request, "family", login):
+        return _login_page(request, "family", TOO_FAST.format(wait), 429)
     with db.transaction() as tx:
         person = tx.execute(
             "select id, family_password_hash as hash from people where family_login = %s", [login]
         ).fetchone()
     if not auth.password_matches(password[:1000], person and person["hash"]):
         return _login_page(request, "family", "The login and password do not match.", 401)
-    auth.forget_tries(request, login)
     answer = RedirectResponse("/", 303, HEADERS)
-    auth.start_session(request, answer, "family", person["hash"], person["id"])
+    auth.start_session(request, answer, "family", login, person["hash"], person["id"])
     return answer
 
 
@@ -133,7 +133,7 @@ def _login_page(request: Request, who: auth.Who, problem: str = "", status_code:
     csrf = session.get("csrf") or auth.secrets.token_urlsafe(24)
     answer = show(request, "login", status_code, who=who, csrf=csrf, problem=problem)
     if not session:
-        auth.set_cookie(request, answer, who, csrf=csrf)
+        auth.set_token(request, answer, who, csrf)
     return answer
 
 
@@ -320,13 +320,12 @@ def operator_log_in(request: Request, password: Text = "", csrf: Text = ""):
     wanted = _operator_password()
     if not auth.token_matches(auth.read_cookie(request, "operator"), csrf):
         return _login_page(request, "operator", SAID["old_page"], 400)
-    if not auth.may_try(request, "/operator"):
-        return _login_page(request, "operator", "Too many tries. Please wait 15 minutes.", 429)
-    if not auth.hmac.compare_digest(password.encode(), wanted.encode()):
+    if wait := auth.seconds_to_wait(request, "operator", "operator"):
+        return _login_page(request, "operator", TOO_FAST.format(wait), 429)
+    if not auth.same(password, wanted):
         return _login_page(request, "operator", "That password does not match.", 401)
-    auth.forget_tries(request, "/operator")
     answer = RedirectResponse("/operator", 303, HEADERS)
-    auth.start_session(request, answer, "operator", wanted)
+    auth.start_session(request, answer, "operator", "operator", wanted)
     return answer
 
 

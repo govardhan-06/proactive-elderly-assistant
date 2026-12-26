@@ -1,13 +1,16 @@
 """Who gets in, and that nobody sees or changes anything about another person."""
 
+import hashlib
 from datetime import timedelta
 
 import pytest
+from pydantic import SecretStr
 
 from app import clock
 from app.config import settings
+from app.web import auth
 from app.web.routes import router
-from tests.web.conftest import scrypt
+from tests.web.conftest import HASH, scrypt
 
 PAGES = ["/", "/plans", "/contacts", "/history"]
 FORMS = [
@@ -85,13 +88,75 @@ def test_no_password_hash_or_a_broken_one_never_lets_anyone_in(home, browser):
         assert browser().log_in(h.login, stored or "x").status_code == 401
 
 
-def test_five_wrong_tries_close_the_login_for_a_while(home, page, at):
-    at("2027-01-10 11:00")
+def test_wrong_tries_make_each_next_one_wait_longer_but_never_lock(home, page, at):
+    start = at("2027-01-10 11:00")
     home("Anna")
     assert [page.log_in("family-of-anna", "wrong").status_code for _ in range(6)] == [401] * 5 + [429]
-    assert page.log_in("family-of-anna").status_code == 429  # even the right one
-    at("2027-01-10 11:16")
+    assert "Please wait 2 seconds" in page.log_in("family-of-anna").text  # even the right one
+    at(start + timedelta(seconds=2))
+    assert page.log_in("family-of-anna", "wrong").status_code == 401
+    at(start + timedelta(seconds=4))
+    assert page.log_in("family-of-anna").status_code == 429  # now it is 4 seconds
+    at(start + timedelta(seconds=6))
     assert page.log_in("family-of-anna").status_code == 303
+    assert page.log_in("family-of-anna", "wrong").status_code == 401  # and it starts again
+
+
+def test_the_wait_has_a_limit_and_refused_tries_do_not_make_it_longer(home, page, at):
+    now = at("2027-01-10 11:00")
+    home("Anna")
+    for _ in range(30):
+        page.log_in("family-of-anna", "wrong")
+        now = at(now + timedelta(seconds=61))
+    page.log_in("family-of-anna", "wrong")
+    for _ in range(20):
+        assert page.log_in("family-of-anna", "wrong").status_code == 429
+    at(now + timedelta(seconds=60))
+    assert page.log_in("family-of-anna").status_code == 303
+
+
+def test_a_stranger_cannot_keep_out_a_browser_that_was_logged_in_before(home, browser, at):
+    at("2027-01-10 11:00")
+    home("Anna")
+    home("Betty")
+    hers, stranger = browser(), browser()
+    hers.log_in("family-of-anna")
+    hers.post("/logout", data={"csrf": hers.token()})
+    for name in ("anna", "betty"):
+        for _ in range(8):
+            stranger.log_in(f"family-of-{name}", "wrong")
+    assert stranger.log_in("family-of-anna").status_code == 429
+    assert hers.log_in("family-of-betty").status_code == 429  # it is only known for her own login
+    assert hers.log_in("family-of-anna").status_code == 303
+
+
+def test_a_known_browser_has_to_wait_after_its_own_wrong_tries(home, page, at):
+    at("2027-01-10 11:00")
+    home("Anna")
+    page.log_in("family-of-anna")
+    assert [page.log_in("family-of-anna", "wrong").status_code for _ in range(6)] == [401] * 5 + [429]
+
+
+def test_a_forged_known_browser_cookie_gives_nothing(home, page, at):
+    at("2027-01-10 11:00")
+    home("Anna")
+    page.log_in("family-of-anna")
+    forged = "x" + page.cookies["family_known"][1:]
+    page.cookies.clear()
+    page.cookies.set("family_known", forged)
+    for _ in range(5):
+        page.log_in("family-of-anna", "wrong")
+    assert page.log_in("family-of-anna").status_code == 429
+
+
+def test_cookies_hold_nothing_a_password_could_be_guessed_from(home, page, monkeypatch):
+    monkeypatch.setattr(settings, "operator_password", SecretStr("made-up"))
+    page.log_in(home("Anna").login)
+    page.post("/operator/login", data={"csrf": page.token("/operator/login"), "password": "made-up"})
+    for who, secret in (("family", HASH), ("operator", "made-up")):
+        mark = auth.read_cookie(page, who)["mark"]
+        assert mark and not hashlib.sha256(secret.encode()).hexdigest().startswith(mark)
+        assert len(mark) == 64
 
 
 def test_without_login_every_page_and_form_gives_and_changes_nothing(home, page, live_make):
