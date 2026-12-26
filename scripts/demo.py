@@ -53,6 +53,10 @@ SETTINGS = {
 JOBS = ("deliver", "process_inbox", "look_up", "run_wakeup", "scan")
 
 US, THEM = "agent", "user"
+MAN = {  # longer ones first
+    "കമല നായർ": "രാഘവൻ മേനോൻ", "കമല": "രാഘവൻ", "അമ്മേടെ": "അച്ഛന്റെ", "അമ്മേ": "അച്ഛാ", "അമ്മയെ": "അച്ഛനെ",
+    "Kamala Nair": "Raghavan Menon", "Kamala": "Raghavan", "Amma": "Achan", "my mother": "my father",
+}  # fmt: skip
 Line = tuple[str, str, str]  # who speaks, the words, the same in English
 Script = Callable[[dict[str, str]], list[Line]]  # what the voice agent was given -> what was said
 
@@ -61,10 +65,12 @@ class World:
     """One person, a clock, and a phone on which only scripted people answer.
 
     `expect` lines up who answers: (purpose, script); None instead of a script means nobody picks up.
-    A call to ask her something is "ask_details" or "ask_offer".
-    `before_order` is a call from her that comes in at the moment an order is about to be placed."""
+    A call to ask them something is "ask_details" or "ask_offer".
+    `before_order` is a call from them that comes in at the moment an order is about to be placed."""
 
-    def __init__(self, start: str, show: Callable[[str], None] = lambda line: None):
+    def __init__(self, start: str, show: Callable[[str], None] = lambda line: None, man: bool = False):
+        self.words = MAN if man else {}
+        self.name = "Raghavan Menon" if man else "Kamala Nair"
         self.now = datetime.fromisoformat(start).replace(tzinfo=INDIA)
         self.show = show
         self.jobs: deque[tuple[str, list]] = deque()
@@ -79,9 +85,9 @@ class World:
         with db.transaction() as tx:
             self.her = tx.execute(
                 "insert into people (name, phone, language, address, area, family_name, family_relation,"
-                " family_phone) values ('Kamala Nair', %s, 'Malayalam', '12 Rose Lane, Kochi', 'Kochi',"
+                " family_phone) values (%s, %s, 'Malayalam', '12 Rose Lane, Kochi', 'Kochi',"
                 " 'Arun', 'son', %s) returning id",
-                [HER, FAMILY],
+                [self.name, HER, FAMILY],
             ).fetchone()["id"]
 
     @contextmanager
@@ -106,7 +112,7 @@ class World:
             for one in reversed(patches):
                 one.stop()
 
-    # ---- what she has before it starts
+    # ---- what they have before it starts
     def contact(self, name: str, phone: str = SHOP, kind: str = "pharmacy") -> int:
         with db.transaction() as tx:
             return actions.add_contact(tx, self.her, name, phone, source="setup", kind=kind)
@@ -144,8 +150,8 @@ class World:
 
     def rings_us(self, script: Script, number: str = HER, **noted: str) -> None:
         """An incoming call that has just ended, as the phone company reports it."""
-        lines, began = script({}), self.now
-        self._told("SHE RINGS US" if number == HER else "A STRANGER RINGS US", lines)
+        lines, began = self._said(script({})), self.now
+        self._told(f"{self.name if number == HER else 'A STRANGER'} RINGS US", lines)
         self.now += timedelta(seconds=8 * len(lines))
         payload = {
             "app_id": "elder-app",
@@ -171,14 +177,14 @@ class World:
             self.answers.remove(found)
         else:
             self.surprises.append(about)
-        # a call nobody planned still finds her at home, so that the story goes on
+        # a call nobody planned still finds them at home, so that the story goes on
         script = (
             found[1]
             if found
             else {"ask_details": she_is_asked(ASK_FIRST), "tell_elder": she_is_told}.get(about)
         )
         try:
-            lines = script(said) if script else []
+            lines = self._said(script(said)) if script else []
         except ValueError as error:  # another kind of call than the one this answer was written for
             self.show(f"    !! {error}")
             self.surprises.append(about)
@@ -201,6 +207,14 @@ class World:
             "interaction_transcript": _transcript(lines),
         }
         self.http.post(f"/hooks/sarvam/outbound/{out.webhook_token}", json=payload).raise_for_status()
+
+    def _said(self, lines: list[Line]) -> list[Line]:
+        """The scripts are written for Kamala; for a man the names and forms of address change."""
+        for old, new in self.words.items():
+            lines = [
+                (who, words.replace(old, new), english.replace(old, new)) for who, words, english in lines
+            ]
+        return lines
 
     def _told(self, title: str, lines: list[Line]) -> None:
         self.show(f"\n[{self.now:%a %d %b %H:%M}] {title}")
@@ -309,9 +323,9 @@ def _in_short(reading: dict) -> str:
             parts.append(f"{name}: {reply['result']} {told}")
     if consent := reading["consent"]:
         parts.append(
-            f"her answer: {consent['answer']}, {consent['scores'].get('consent_yes', 0):.2f} sure of a yes"
+            f"answer: {consent['answer']}, {consent['scores'].get('consent_yes', 0):.2f} sure of a yes"
         )
-    parts += [f"she asked ({item['type']}): {item['text']}" for item in reading["items"]]
+    parts += [f"asked for ({item['type']}): {item['text']}" for item in reading["items"]]
     return "; ".join(parts)
 
 
@@ -369,7 +383,7 @@ def she_hears_the_offer(*answer: Line) -> Script:
     """The offer and what would be shared are the app's words, said before the question."""
 
     def script(said):
-        offer = told(said["brief"], r"The offer from (.+?)\. (?:If she says yes|Say all)")
+        offer = told(said["brief"], r"The offer from (.+?)\. (?:If .{1,60}? says? yes|Say all)")
         share = told(said["brief"], r"will be told: (.+?)\. Say all")
         return [
             *IS_IT_HER,
@@ -395,7 +409,7 @@ ASK_FIRST = (
 
 
 def she_is_told(said) -> list[Line]:
-    news = " ".join(said["brief"].replace("Tell her about: ", "").split())
+    news = " ".join(re.sub(r"Tell [\w ]+ about: ", "", said["brief"]).split())
     return [
         *IS_IT_HER,
         (US, f"അറിയിക്കാനുള്ളത്: {news}", f"I have this to tell you: {news}"),
@@ -441,7 +455,7 @@ ONLY_ASKING = (
 
 def order_is_placed(*answer: Line) -> Script:
     def script(said):
-        name, terms = said["speaking_to"], told(said["brief"], r"She agreed to this \w+: (.+?)\. First check")
+        name, terms = said["speaking_to"], told(said["brief"], r"agreed to this \w+: (.+?)\. First check")
         return [
             (
                 US,
@@ -575,9 +589,9 @@ def refill_by_phone(w: World) -> Checks:
     )
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
-        ("ordered, and she was told", _ended(w) == [("refill", "done", "closed")]),
+        ("ordered, and told", _ended(w) == [("refill", "done", "closed")]),
         ("one order, at the real price of 480 rupees", _orders(w) == [("confirmed", 48000)]),
-        ("one call to the shop and one call to her", w.rang == ["commit", "tell_elder"]),
+        ("one call to the shop and one call back", w.rang == ["commit", "tell_elder"]),
         ("the next refill is planned", _due_on(w, supply) == "2027-02-06"),
     ]
 
@@ -638,10 +652,10 @@ def electrician(w: World) -> Checks:
     )
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
-        ("the visit is booked, and she was told", _ended(w) == [("general", "done", "closed")]),
+        ("the visit is booked, and he was told", _ended(w) == [("general", "done", "closed")]),
         ("a booking at 300 rupees", _orders(w) == [("confirmed", 30000)]),
-        ("she confirmed the new number before it was rung", w.rang[:2] == ["ask_elder", "ask_service"]),
-        ("only the number she gave was rung", w.calls[1].to_number == NEW),
+        ("he confirmed the new number before it was rung", w.rang[:2] == ["ask_elder", "ask_service"]),
+        ("only the number he gave was rung", w.calls[1].to_number == NEW),
     ]
 
 
@@ -711,9 +725,9 @@ def groceries_and_reminder(w: World) -> Checks:
         ("one errand, ordered", _ended(w) == [("grocery", "done", "closed")]),
         ("one reminder", w.one("select count(*) from reminders") == 1),
         (
-            "the reminder rang her on Monday at 9",
+            "the reminder rang him on Monday at 9",
             len(fired) == 1
-            and "Remind her" in fired[0]
+            and "doctor" in fired[0]
             and f"{w.one('select max(started_at) from conversations').astimezone(INDIA):%a %H}" == "Mon 09",
         ),
     ]
@@ -781,7 +795,7 @@ def raises_it_itself(w: World) -> Checks:
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("the assistant started it", w.one("select started_by from errands") == "agent"),
-        ("ordered, and she was told", _ended(w) == [("refill", "done", "closed")]),
+        ("ordered, and told", _ended(w) == [("refill", "done", "closed")]),
         ("she was asked before the pharmacy was rung", w.rang == ["ask_elder", "commit", "tell_elder"]),
         ("raised once", w.one("select count(*) from errands") == 1),
     ]
@@ -869,7 +883,7 @@ def vague_then_dearer(w: World) -> Checks:
     w.rings_us(she_asks(*TABLETS))
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
-        ("ordered, and she was told", _ended(w) == [("refill", "done", "closed")]),
+        ("ordered, and told", _ended(w) == [("refill", "done", "closed")]),
         ("the old price was never ordered", _orders(w) == [("superseded", 48000), ("confirmed", 56000)]),
         ("a yes for each price", w.one("select count(*) from consents") == 2),
     ]
@@ -892,9 +906,9 @@ def _orders(w: World) -> list[tuple]:
 
 
 SCENARIOS = [
-    (refill_by_phone, "2027-01-04 10:00"),  # a Monday
-    (electrician, "2027-01-04 10:00"),
-    (groceries_and_reminder, "2027-01-08 10:00"),
+    (refill_by_phone, "2027-01-04 10:00"),  # a Monday; True: the elder is a man
+    (electrician, "2027-01-04 10:00", True),
+    (groceries_and_reminder, "2027-01-08 10:00", True),
     (scam, "2027-01-04 10:00"),
     (raises_it_itself, "2027-01-04 08:59"),
     (changes_her_mind, "2027-01-04 10:00"),
@@ -919,10 +933,10 @@ def fresh_database() -> None:
 
 
 def play(number: int) -> tuple[bool, float]:
-    scenario, start = SCENARIOS[number - 1]
+    scenario, start, *man = SCENARIOS[number - 1]
     print(f"\n{'=' * 100}\n{number}. {scenario.__doc__.strip()}\n{'=' * 100}")
     fresh_database()
-    world = World(start, print)
+    world = World(start, print, *man)
     with world.running():
         checks = scenario(world)
     checks.append(("everybody who was rung was expected", not world.surprises and not world.answers))
@@ -931,7 +945,9 @@ def play(number: int) -> tuple[bool, float]:
         print(f"    {'ok ' if ok else 'NOT'}  {what}")
     to = [out.to_number for out in world.calls]
     services = len(to) - to.count(HER) - to.count(FAMILY)
-    print(f"CALLS\n    {to.count(HER)} to her, {services} to a service, {to.count(FAMILY)} to her family")
+    print(
+        f"CALLS\n    {to.count(HER)} to {world.name}, {services} to a service, {to.count(FAMILY)} to family"
+    )
     print("COST")
     total = 0.0
     for row in world.rows(

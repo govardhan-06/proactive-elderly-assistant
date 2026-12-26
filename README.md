@@ -1,8 +1,10 @@
 # Proactive assistant for elderly people
 
-An AI assistant that an elderly person uses by phone, in her own language. There is no app to learn. She rings and says what she needs, and it rings shops, clinics and workers for her, gets her yes, places the order or booking, and rings her back.
+An AI assistant that an elderly person uses by phone, in their own language. There is no app to learn. They ring and say what they need. It rings shops, clinics and workers for them, gets their yes, places the order or booking, and rings back.
 
-It also thinks ahead: when her tablets are about to run out, it brings that up by itself. Her family has a web page that shows what was said, decided and done.
+It also thinks ahead: when tablets are about to run out, it brings that up by itself. The family has a web page that shows what was said, decided and done.
+
+A usual order takes one call to the shop and one call back: the person can say "up to Rs 500, just order it" while asking.
 
 What it handles: refills, groceries, appointments, any other errand that one phone call can settle, messages, reminders, questions, and changing or cancelling any of these.
 
@@ -13,7 +15,7 @@ flowchart LR
   call["A phone call ends"] --> read["Models read it:<br/>what was asked, offered, agreed"]
   page["Family types on the page"] --> wake
   time["Reminder or daily review"] --> wake
-  read --> facts["Code saves facts:<br/>offers, her yes, alerts"]
+  read --> facts["Code saves facts:<br/>offers, the yes, alerts"]
   facts --> wake["The agent wakes"]
   wake --> choose["A model picks one step<br/>from those allowed now"]
   choose --> gate["Code checks it again"]
@@ -22,7 +24,7 @@ flowchart LR
 ```
 
 - **The model chooses the next step; code decides what is allowed.** It only sees steps that are allowed, and code checks its choice again before anything happens.
-- **The agent cannot record her yes.** Two models read the finished call, and code saves a yes only if both agree.
+- **The agent cannot record the person's yes.** Two models read the finished call, and code saves a yes only if both agree.
 - **Postgres holds everything.** If a worker stops, a later scan picks the work up. Scans run every 30 seconds.
 - **A new kind of errand is one file** in `errand_types/`, with no code.
 
@@ -52,7 +54,7 @@ uv run pytest                 # free: fake phone, fake models
 
 ## Safety
 
-It is built never to order, book or share her details without her clear yes, to give no medical advice, never to ring an emergency service, and to ring her family when a call looks like fraud or an emergency. [docs/safety.md](docs/safety.md) says how each rule is enforced, and which scams it cannot stop.
+It is built never to order, book or share details without the person's clear yes, to give no medical advice, never to ring an emergency service, and to ring the family when a call looks like fraud or an emergency. [docs/safety.md](docs/safety.md) says how each rule is enforced, and which scams it cannot stop.
 
 ## How well the models do
 
@@ -60,7 +62,7 @@ Half of the cases are held out: the prompts are not tuned on them. The sets are 
 
 | What is tested | Held-out cases | Score |
 |---|---|---|
-| Reading everyday calls: her yes, offers, orders, emergencies | 31 | _to be filled in_ |
+| Reading everyday calls: the yes, offers, orders, emergencies | 31 | _to be filled in_ |
 | Tricks by a service or caller, with honest look-alikes | 12 | _to be filled in_ |
 | Calls in English and mixed languages | 5 | _to be filled in_ |
 | Splitting requests into separate wishes | 14 | _to be filled in_ |
@@ -72,7 +74,7 @@ Run them with `uv run evals/run.py .env OUT_FOLDER held`. Languages tested by vo
 
 ## What it can't do
 
-- **Find phone numbers by itself.** That needs a search provider and its key, and none is connected. Without a number from her or her family, it asks the family for help.
+- **Find phone numbers by itself.** That needs a search provider and its key, and none is connected. Without a number from the person or the family, it asks the family for help.
 - **Pay.** Payment is on delivery or by the family.
 - **Give medical, legal or money advice**, or judge a symptom.
 - **Ring outside India.** It accepts Indian mobile and landline numbers only.

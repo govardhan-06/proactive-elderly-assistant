@@ -92,7 +92,7 @@ def test_a_reminder_rings_her_at_its_time(story):
     story.asks(reminder("2027-01-05T09:00:00+05:30"))
     story.answers_with("tell_elder", heard=True)
     story.settle(days=2)
-    assert "Remind her: the doctor" in story.brief("tell_elder")
+    assert "the doctor" in story.brief("tell_elder")
     rang_at = story.one("select max(started_at) from conversations")
     assert f"{rang_at.astimezone(story.now.tzinfo):%d %H:%M}" == "05 09:00"
 
