@@ -37,7 +37,7 @@ def leaks(w, variables, allowed=()):
 
 
 @pytest.mark.parametrize("kind", ["refill", "grocery", "general"])
-def test_before_a_yes_a_service_hears_only_the_request(full, kind):
+def test_a_question_to_a_service_holds_nothing_about_who_asks(full, kind):
     details = {"request": f"Can you visit Testa at 12 Rose Street? Ring {full.phone[3:8]} {full.phone[8:]}"}
     errand = full.errand(kind, goal="for Testa Person", **({"details": details} if kind == "general" else {}))
     variables = said(full, full.call("ask_service", errand))
@@ -45,53 +45,28 @@ def test_before_a_yes_a_service_hears_only_the_request(full, kind):
     assert variables["known_facts"] == ""
 
 
-def test_a_new_number_is_not_told_what_a_personal_message_says(full):
-    new = full.contact(used_at=None, source="found")
-    errand = full.errand(
-        "general", contact_id=new, has_personal=True, yes_first=True, details={"request": "she fell ill"}
-    )
-    variables = said(full, full.call("ask_service", errand))
-    assert "fell ill" not in json.dumps(variables)
+@pytest.mark.parametrize(
+    "wants, address", [("order", True), ("booking", True), ("message", False), ("cancellation", False)]
+)
+def test_a_service_hears_the_address_only_when_something_or_somebody_comes_to_the_house(full, wants, address):
+    full.tx.execute("update people set called = 'Ammachi' where id = %s", [full.her])
+    errand, commitment = full.committed(kind="general", wants=wants)
+    full.tx.execute("update commitments set kind = %s", [wants])
+    out = wording.build(full.tx, full.call("commit", errand, commitment_id=commitment))
+    assert leaks(full, out.variables, allowed=("Testa", "Person", *["Rose"] * address)) == []
+    assert ("12 Rose Street" in out.variables["may_share"]) is address
+    assert "Testa Person" in out.variables["may_share"] and "Ammachi" not in str(out)
 
 
-def test_after_a_yes_a_service_hears_only_the_fields_she_agreed_to_share(full):
-    errand, offer, _ = full.approved()
-    ids = {"offer_id": offer, "errand_id": errand, "contact_id": full.contact_of(errand)}
-    consent = full.one("select id from consents")
-    commitment = full.make.row("commitments", **ids, consent_id=consent)
-    variables = said(full, full.call("commit", errand, commitment_id=commitment))
-    assert leaks(full, variables, allowed=("Testa", "Person", "Rose")) == []
-    assert "12 Rose Street" in variables["may_share"] and "Rs 480" in variables["brief"]
-
-
-def test_a_yes_that_left_the_address_out_keeps_it_out(full):
-    errand = full.errand()
-    offer = full.offer(errand)
-    consent = full.yes(errand, offer, shared=("person_name",))
-    ids = {"offer_id": offer, "errand_id": errand, "contact_id": full.contact_of(errand)}
-    commitment = full.make.row("commitments", **ids, consent_id=consent)
-    variables = said(full, full.call("commit", errand, commitment_id=commitment))
-    assert "Rose" not in json.dumps(variables) and "Testa Person" in variables["may_share"]
-
-
-def test_an_offer_is_read_to_her_with_the_price_and_what_will_be_shared(full):
-    errand = full.errand()
-    variables = said(full, full.call("ask_elder", errand, offer_id=full.offer(errand)))
-    assert "Rs 480" in variables["brief"] and "12 Rose Street" in variables["brief"]
-
-
-def test_a_number_her_family_gave_us_is_not_called_new(full):
-    errand = full.errand(
-        confirmed=False, contact_id=full.contact(name="Fixer", source="family", used_at=None)
-    )
-    assert "is new" not in said(full, full.call("ask_elder", errand))["brief"]
-
-
-def test_a_new_number_is_called_new(full):
-    errand = full.errand(
-        confirmed=False, contact_id=full.contact(name="Fixer", source="person", used_at=None)
-    )
-    assert "The number for Fixer is new" in said(full, full.call("ask_elder", errand))["brief"]
+@pytest.mark.parametrize("language, first", [("English", "Hello"), ("Odia", "")])
+def test_each_call_opens_with_the_sentence_of_its_language(full, language, first):
+    full.tx.execute("update people set language = %s, called = 'Ammachi' where id = %s", [language, full.her])
+    asking = wording.build(full.tx, full.call("ask_elder", full.errand(confirmed=False))).opening
+    shop = wording.build(full.tx, full.call("ask_service", full.errand(wants=None))).opening
+    item = full.item("tell_family", text="Ring me")
+    assert asking.startswith(first) and ("Ammachi" in asking) is bool(first)
+    assert ("Shop" in shop) is bool(first)
+    assert wording.build(full.tx, full.call("tell_family", item_id=item)).opening == ""
 
 
 def test_a_call_to_her_carries_every_result_answer_and_due_reminder(full):
@@ -129,14 +104,6 @@ def test_a_red_alert_to_family_is_one_fixed_line(full, kind, words):
     assert out.variables["known_facts"] == ""
 
 
-@pytest.mark.parametrize("phone", [True, False])
-def test_a_message_to_family_from_an_unproven_caller_says_so(full, phone):
-    item = full.item("tell_family", phone, text="Please ring me tonight")
-    brief = said(full, full.call("tell_family", item_id=item))["brief"]
-    assert "Please ring me tonight" in brief
-    assert ("came from a call using Testa Person's number" in brief) is phone
-
-
 # ---- known facts ------------------------------------------------------------------------
 def test_known_facts_hold_everyday_facts_and_nothing_private(full, make):
     w = full
@@ -160,13 +127,12 @@ def test_known_facts_hold_everyday_facts_and_nothing_private(full, make):
     )
     errand = w.committed("confirmed", goal="Get milk", outcome="done")[0]
     w.tx.execute("update errands set status = 'closed', closed_at = %s where id = %s", [clock.now(), errand])
-    w.errand("general", has_personal=True, goal="private errand")
     stranger = make.person()
     make.row("memory", person_id=stranger, kind="fact", key="x", value="stranger thing", source="setup")
     facts = wording.known_facts(w.tx, w.her)
     for text in ("eye check", "Ordered", "Dr Y", "Zinctab", "Corner Pharmacy", "10 Jan 2027"):
         assert text in facts, text
-    hidden = ["Rose", "98765", "son", "hidden", "expired", "Close Relative", "480", "private", "stranger"]
+    hidden = ["Rose", "98765", "son", "hidden", "expired", "Close Relative", "480", "stranger"]
     for text in [*hidden, w.phone[3:], w.family_phone[3:], "Sample"]:
         assert text not in facts, text
 

@@ -27,10 +27,7 @@ def test_r1_both_voice_agents_are_told_to_say_they_are_an_ai(agent):
 
 
 def test_r2_nothing_is_ordered_that_nobody_asked_for(story, live_make):
-    story.asks(
-        Item(type="question", text="Is Dolo any good?"), errand(contact=story.contact("Shop"), wants=None)
-    )
-    story.models.script("answer", (Answer(text="Ask your doctor", basis="none"), USAGE))
+    story.asks(errand(contact=story.contact("Shop"), wants=None))
     story.answers_with("ask_service", service=ServiceReply(result="answer", answer="Yes, order it?"))
     story.answers_with("tell_elder", heard=True)
     story.settle()

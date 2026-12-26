@@ -38,7 +38,7 @@ class World:
         return row and next(iter(row.values()))
 
     # ---- things on her list
-    def item(self, type="question", phone=False, text="something", trust="unverified", **parts):
+    def item(self, type="question", phone=False, text="something", **parts):
         columns = {k: parts.pop(k) for k in ("after_errand_id", "after_item_id", "request_id") if k in parts}
         item = Item(type=type, text=text, **parts)
         if phone:
@@ -48,7 +48,6 @@ class World:
                 person_id=self.her,
                 channel="phone",
                 from_role="person",
-                trust=trust,
                 text="t",
                 conversation_id=call,
             )
@@ -59,7 +58,12 @@ class World:
         return item_id
 
     def errand_item(self, phone=False, columns=None, **draft):
-        draft = {"kind": "grocery", "goal": "Get milk", "details": DETAILS["grocery"]} | draft
+        draft = {
+            "kind": "grocery",
+            "goal": "Get milk",
+            "details": DETAILS["grocery"],
+            "wants": "order",
+        } | draft
         return self.item("errand", phone, errand=ErrandDraft(**draft), **columns or {})
 
     def reminder_item(self, at=None):
@@ -91,48 +95,33 @@ class World:
         return self.make.contact(self.her, **{"used_at": clock.now()} | columns)
 
     def errand(self, kind="grocery", confirmed=True, contact=True, **columns):
-        defaults = {"kind": kind, "goal": f"a {kind} errand", "details": DETAILS.get(kind, {})}
+        defaults = {
+            "kind": kind,
+            "wants": "order",
+            "goal": f"a {kind} errand",
+            "details": DETAILS.get(kind, {}),
+        }
         if contact and "contact_id" not in columns:
             defaults["contact_id"] = self.contact()
-        if confirmed:
-            defaults["confirmed_at"] = clock.now()
+        if confirmed:  # they asked for it on a call
+            defaults |= {"confirmed_at": clock.now(), "asked_in": self.asked()}
         return self.make.errand(self.her, **defaults | columns)
 
     def contact_of(self, errand):
         return self.one("select contact_id from errands where id = %s", errand)
 
-    def offer(self, errand, kind="order", amount=48000, **columns):
-        ids = {"person_id": self.her, "errand_id": errand, "contact_id": self.contact_of(errand)}
-        columns = {"what": "2 litres of milk", "amount_paise": amount} | columns
-        return self.make.row("offers", **ids, kind=kind, **columns)
-
-    def yes(self, errand, offer, hours_ago=1.0, shared=("person_name", "address")):
-        return self.make.row(
-            "consents",
-            offer_id=offer,
-            errand_id=errand,
-            contact_id=self.contact_of(errand),
-            conversation_id=self.answered("ask_elder", errand, offer_id=offer),
-            shared_fields=list(shared),
-            created_at=clock.now() - timedelta(hours=hours_ago),
-            evidence={},
-            scores={},
-        )
-
-    def approved(self, hours_ago=1.0, amount=48000, **errand):
-        """An errand whose newest offer she said yes to. Returns errand, offer, consent."""
-        errand = self.errand(**errand)
-        offer = self.offer(errand, amount=amount)
-        return errand, offer, self.yes(errand, offer, hours_ago)
+    def asked(self):
+        return self.call("inbound", state="ended", result="connected", read_at=clock.now())
 
     def committed(self, status="placing", call=None, **errand):
-        """An approved errand with a commitment and, if given, the columns of its call."""
-        errand, offer, consent = self.approved(**errand)
-        ids = {"errand_id": errand, "contact_id": self.contact_of(errand)}
-        commitment = self.make.row("commitments", **ids, offer_id=offer, consent_id=consent, status=status)
+        """An errand that is being placed and, if given, the columns of its call. Returns both ids."""
+        errand = self.errand(**errand)
+        row = self.tx.execute("select person_id, contact_id, asked_in from errands where id = %s", [errand])
+        ids = row.fetchone() | {"errand_id": errand}
+        commitment = self.make.row("commitments", **ids, kind="order", status=status)
         if call:
             self.call("commit", errand, commitment_id=commitment, **call)
-        return errand, offer, commitment
+        return errand, commitment
 
     def call(self, purpose, errand=None, minutes_ago=30, **columns):
         """Queued unless it has a state."""
@@ -156,7 +145,7 @@ class World:
         ]
 
     def answered(self, purpose, errand=None, reading=None, **columns):
-        reading = {"safety": {"fraud": "no"}, "identity_confirmed": True} | (reading or {})
+        reading = {"safety": {"fraud": "no"}} | (reading or {})
         defaults = {"state": "ended", "result": "connected", "read_at": clock.now(), "reading": reading}
         return self.call(purpose, errand, **defaults | columns)
 
