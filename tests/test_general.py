@@ -4,7 +4,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
-OURS = r"dolo|telma|amlodipine|babu|biju|lakshmi|gopalakrishnan|sree|kochi|electrician|ഇലക്ട്രീഷ്യ|ഗുളിക|ലക്ഷ്മി|നാനൂറ്|അര മണിക്കൂ"
+OURS = r"dolo|telma|amlodipine|babu|biju|lakshmi|gopalakrishnan|sree|kochi|electrician"
+OURS += r"|ഇലക്ട്രീഷ്യ|ഗുളിക|ലക്ഷ്മി|നാനൂറ്|അര മണിക്കൂ"
 
 
 def test_no_example_comes_from_a_test_call():
