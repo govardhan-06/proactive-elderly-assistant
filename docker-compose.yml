@@ -13,6 +13,7 @@ x-app: &app
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
+    schema: { condition: service_completed_successfully }
 
 services:
   web:
@@ -40,15 +41,28 @@ services:
       POSTGRES_PASSWORD: assistant
       POSTGRES_DB: assistant
     ports: ["127.0.0.1:5433:5432"]
-    volumes:
-      - postgres:/var/lib/postgresql/data
-      - ./app/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    # no file from this folder is mounted here: a second worktree's `up` would then replace the container
+    volumes: ["postgres:/var/lib/postgresql/data"]
     healthcheck:
-      # over TCP: the first-start server that loads the schema listens on the socket only
+      # over TCP: the first-start setup server listens on the socket only
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "assistant"]
       interval: 2s
       timeout: 3s
       retries: 30
+
+  schema:  # loads the schema into an empty database, then exits
+    image: postgres:17-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: assistant
+      PGPASSWORD: assistant
+      PGDATABASE: assistant
+    volumes: ["./app/schema.sql:/schema.sql:ro"]
+    command: >
+      sh -c "psql -tAc \"select to_regclass('people')\" | grep -q people
+      || psql --single-transaction -v ON_ERROR_STOP=1 -qf /schema.sql"
+    depends_on:
+      postgres: { condition: service_healthy }
 
   redis:
     image: redis:7-alpine
