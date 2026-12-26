@@ -105,7 +105,8 @@ class SarvamChannel:
             talks = self._list(app_id, "interactions", since, where, include_transcript=True)
             result = _from_analytics(item | (talks[0] if talks else {}), ref=ref)
             if not any(turn.original for turn in result.turns):
-                result.turns = self._transcript(app_id, item["interaction_id"]) or result.turns
+                more = self._transcript(app_id, item["interaction_id"])
+                result.turns = join_turns(result.turns, more)
             return result if result.turns else None
         return None
 
@@ -191,6 +192,17 @@ def read_webhook(payload: dict, inbound: bool) -> ConversationResult:
     )
 
 
+def join_turns(turns: list[Turn], more: list[Turn]) -> list[Turn]:
+    """Both texts of each turn when the two lists match, otherwise the longer list alone. A turn is never
+    dropped: the last one can be her "no, wait"."""
+    if [turn.role for turn in turns] != [turn.role for turn in more]:
+        return more if len(more) > len(turns) else turns
+    return [
+        Turn(role=a.role, original=a.original or b.original, english=a.english or b.english)
+        for a, b in zip(turns, more, strict=True)
+    ]
+
+
 def tidy_number(text: str) -> str:
     """+91 and 10 digits when it is an Indian number, otherwise as it came: anybody can ring us."""
     try:
@@ -207,8 +219,10 @@ def _is_final(item: dict) -> bool:
 
 
 def _from_analytics(item: dict, ref: str | None = None) -> ConversationResult:
-    original = item.get("original_transcript") or []
-    english = item.get("translate_transcript") or []
+    original = [
+        Turn(role=ROLES[t["role"]], original=t["text"]) for t in item.get("original_transcript") or []
+    ]
+    english = [Turn(role=ROLES[t["role"]], english=t["text"]) for t in item.get("translate_transcript") or []]
     sent = (*VOICE_VARIABLES, *KNOWN_CALLER_VARIABLES)
     return ConversationResult(
         ref=ref,
@@ -217,10 +231,7 @@ def _from_analytics(item: dict, ref: str | None = None) -> ConversationResult:
         inbound=ref is None,
         other_number=tidy_number(item.get("user_contact") or ""),
         result=item.get("connectivity_status") if ref else "connected",
-        turns=[
-            Turn(role=ROLES[said["role"]], original=said["text"], english=meant["text"] if meant else None)
-            for said, meant in zip(original, english or [None] * len(original), strict=False)
-        ],
+        turns=join_turns(original, english),
         output_variables={k: v for k, v in (item.get("agent_variables") or {}).items() if k not in sent},
         duration_s=item.get("duration_in_seconds") or 0,
         started_at=_utc(item.get("start_datetime")),

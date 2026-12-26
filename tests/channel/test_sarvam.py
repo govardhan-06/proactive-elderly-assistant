@@ -146,6 +146,30 @@ def test_the_transcript_endpoint_fills_in_when_the_list_has_none(provider):
     assert (turn.role, turn.original, turn.english) == ("agent", "നമസ്കാരം", None)
 
 
+YES, WAIT = {"role": "user", "text": "വേണം"}, {"role": "user", "text": "വേണ്ട, നിൽക്കൂ"}
+YES_EN, WAIT_EN = {"role": "user", "text": "yes"}, {"role": "user", "text": "no, wait"}
+
+
+@pytest.mark.parametrize(
+    "original, english, kept",
+    [
+        ([YES, WAIT], [YES_EN], [("വേണം", None), ("വേണ്ട, നിൽക്കൂ", None)]),
+        ([YES], [YES_EN, WAIT_EN], [(None, "yes"), (None, "no, wait")]),
+        ([YES, WAIT], [], [("വേണം", None), ("വേണ്ട, നിൽക്കൂ", None)]),
+        ([], [YES_EN, WAIT_EN], [(None, "yes"), (None, "no, wait")]),
+    ],
+)
+def test_a_withdrawn_yes_survives_transcripts_of_different_lengths(provider, original, english, kept):
+    talk = payloads.interaction("r-1", NUMBER, original_transcript=original, translate_transcript=english)
+    provider.answers = {
+        "/attempts": {"items": [payloads.attempt("r-1", NUMBER)]},
+        "/interactions": {"items": [talk]},
+        "/transcripts/20260329/r-1": {"messages": [{"role": "user", "content": "വേണം"}]},  # shorter
+    }
+    turns = provider.channel.lookup("r-1", SINCE).turns
+    assert [(turn.original, turn.english) for turn in turns] == kept
+
+
 @pytest.mark.parametrize(
     "item",
     [
