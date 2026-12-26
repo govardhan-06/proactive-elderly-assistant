@@ -257,7 +257,7 @@ def _alert_if_committed(tx: Tx, errand: dict) -> bool:
     if not tx.execute(
         "select 1 from events where errand_id = %s and kind = %s", [errand["id"], kind]
     ).fetchone():
-        text = f"She asked to cancel. Please check with {live['name']}."
+        text = f"Someone asked to cancel. Please check with {live['name']}."
         record_event(tx, errand["person_id"], kind, text, level="amber", errand_id=errand["id"])
     return True
 

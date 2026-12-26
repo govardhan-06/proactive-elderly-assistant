@@ -244,7 +244,7 @@ def test_after_a_commit_that_may_have_happened_only_an_alert_is_added(
     assert {table: rows(table) for table in before} == before
     [alert] = rows("events")
     assert (alert["level"], alert["errand_id"]) == ("amber", errand.id)
-    assert alert["text"] == "She asked to cancel. Please check with Ravi Stores."
+    assert alert["text"] == "Someone asked to cancel. Please check with Ravi Stores."
 
 
 NOTHING_HAPPENED = {
