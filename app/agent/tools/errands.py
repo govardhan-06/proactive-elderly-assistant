@@ -318,7 +318,7 @@ def _close_rule(state: State) -> Rule:
         [
             Choice({"errand": errand.id})
             for errand in state.errands
-            if not errand.outcome and not errand.talking and outcomes.work_out(errand, giving_up=True)
+            if not errand.outcome and not errand.pending and outcomes.work_out(errand, giving_up=True)
         ]
     )
 

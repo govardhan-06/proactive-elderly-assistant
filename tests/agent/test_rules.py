@@ -301,3 +301,11 @@ def test_a_change_goes_before_any_call_about_the_same_errand(world):
     state, _ = tidy.tidy(world.tx, world.wake)
     assert [e.id for e in state.errands if e.outcome is None] == [errand]
     assert world.refusal("change_errand", item=item) is None
+
+
+def test_close_errand_not_when_a_retry_is_already_planned(world):
+    errand = world.errand(confirmed=False)
+    world.missed("ask_elder", errand)
+    assert world.refusal("close_errand", errand=errand) is None
+    world.new_wake("scheduled", errand_id=errand)
+    assert world.refusal("close_errand", errand=errand)
