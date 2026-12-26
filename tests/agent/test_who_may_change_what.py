@@ -1,10 +1,13 @@
 """Anyone can fake her number, and a search result is somebody else's words. Neither gets to decide much."""
 
+from datetime import timedelta
+
 import pytest
 
 from app import clock
-from app.agent import registry
-from app.contracts import Answer
+from app.agent import registry, tidy
+from app.contracts import Answer, Change
+from app.db import FOREVER
 from tests.agent.phone import USAGE
 
 ANSWERED = USAGE.model_copy(update={"what": "answer"})
@@ -99,3 +102,44 @@ def test_what_comes_from_a_search_is_never_passed_on_as_a_fact(
     fake_models.script("answer", (Answer(text=text, basis=basis), ANSWERED))
     prepared = registry.TOOLS["answer"].prepare(world.state(), {"item": item})
     assert expected in prepared[0].text and missing not in prepared[0].text
+
+
+# ---- pause and resume
+def change(world, action, trust, **details):
+    parts = {"change": Change(action=action, details=details)}
+    if trust == "family":
+        world.item("change", **parts)
+    else:
+        world.item("change", True, trust=trust, **parts)
+    tidy.tidy(world.tx, world.wake)
+    return world.one("select paused_until from people where id = %s", world.her)
+
+
+@pytest.mark.parametrize(
+    "trust, still_paused", [("unverified", True), ("verified", False), ("family", False)]
+)
+def test_only_she_or_family_can_start_the_calls_again(world, trust, still_paused):
+    until = clock.now() + timedelta(hours=5)
+    world.tx.execute("update people set paused_until = %s where id = %s", [until, world.her])
+    assert (change(world, "resume", trust) == until) is still_paused
+
+
+@pytest.mark.parametrize("trust", ["unverified", "verified", "family"])
+def test_a_pause_by_an_unproven_caller_ends_within_a_day_and_family_is_told(world, trust):
+    until = change(world, "pause", trust)
+    assert until == (clock.now() + timedelta(hours=24) if trust == "unverified" else FOREVER)
+    assert bool(events(world, "unconfirmed_change")) is (trust == "unverified")
+
+
+def test_a_pause_ends_when_they_asked(world):
+    assert change(world, "pause", "family", until="2027-01-10T15:00:00") == clock.now().replace(hour=15)
+
+
+# ---- what a cancel really did
+@pytest.mark.parametrize("active, words", [(False, "Cancelled."), (True, "may already have been placed")])
+def test_a_cancel_says_what_really_happened(world, active, words):
+    errand = world.committed(call={"state": "active"})[0] if active else world.errand()
+    item = world.item("change", change=Change(errand_id=errand, action="cancel"))
+    tidy.tidy(world.tx, world.wake)
+    assert words in world.one("select data->'answer'->>'text' from items where id = %s", item)
+    assert world.one("select status from items where id = %s", item) == "handled"
