@@ -328,3 +328,11 @@ def test_another_persons_rows_cannot_be_referred_to(tx, make, her, act):
 def test_the_item_of_another_person_cannot_restart_an_errand(tx, make, her, errand):
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         actions.restart_errand(tx, her, errand.id, {}, make.item(make.person(), "change"))
+
+
+def test_history_has_the_business_time(tx, make, at):
+    moment = at("2027-03-01 23:00")
+    event = actions.record_event(tx, make.person(), "k", "t")
+    assert (
+        tx.execute("select created_at from events where id = %s", [event]).fetchone()["created_at"] == moment
+    )
