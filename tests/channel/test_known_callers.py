@@ -1,3 +1,8 @@
+import csv
+import io
+import json
+from email import message_from_bytes
+
 import httpx
 import pytest
 from redis import Redis
@@ -9,6 +14,25 @@ from app.config import settings
 from tests.channel import payloads
 
 LINE = {"deployment_id": "d-1", "app_id": payloads.ELDER, "status": "active", "phone_numbers": [payloads.US]}
+
+
+def sent(line):
+    """The callers in each upload, as {column: value}."""
+    uploads = []
+    for request in line.requests:
+        if request.url.path.endswith("/deployments/d-1/cohorts/upload"):
+            head = b"Content-Type: " + request.headers["Content-Type"].encode() + b"\r\n\r\n"
+            parts = {
+                part.get_param("name", header="Content-Disposition"): part.get_payload(decode=True).decode()
+                for part in message_from_bytes(head + request.content).get_payload()
+            }
+            columns = json.loads(parts["cohort_transformation_file"])
+            rows = list(csv.DictReader(io.StringIO(parts["cohort_file"], newline="")))
+            named = [columns["phone_number"], *columns["app_variables"].values()]
+            named += columns["app_overrides"].values()
+            assert {column["column_name"] for column in named} == set(rows[0])
+            uploads.append(rows)
+    return uploads
 
 
 def saved(status="completed", rejected=0):
@@ -37,7 +61,7 @@ def facts_text(monkeypatch):
 def line(provider, redis, facts_text):
     provider.answers = {
         "/deployments": {"items": [LINE]},
-        "/cohorts/stream": saved("processing"),
+        "/cohorts/upload": saved("processing"),
         "/cohorts/k-1": saved(),
     }
     return provider
@@ -48,27 +72,30 @@ def test_a_changed_fact_is_sent_once(line, live_make, redis, facts_text):
     live_make.person(phone="+919000000002", name="B", language="Tamil")
     facts_text[first] = "Tablets: ordered today."
     assert (known_callers.sync(), known_callers.sync()) == (2, 0)
-    facts_text[first] = "Tablets: delivered."
+    facts_text[first] = 'Tablets: "delivered",\nall 30.'
     assert known_callers.sync() == 0  # at most once a minute
     redis()
     assert (known_callers.sync(), known_callers.sync()) == (1, 0)
-    bodies = line.bodies("/deployments/d-1/cohorts/stream")
-    assert [len(body["users"]) for body in bodies] == [2, 1]
-    assert bodies[1]["users"] == [
+    assert [len(rows) for rows in sent(line)] == [2, 1]
+    assert sent(line)[1] == [
         {
-            "user_phone_number": "+919000000001",
-            "app_variables": {
-                "caller_status": "known",
-                "speaking_to": "A",
-                "known_facts": "Tablets: delivered.",
-                "errand_guide": known_callers.errand_guide(),
-            },
-            "app_overrides": {"initial_language_name": "Malayalam"},
+            "phone": "+919000000001",
+            "language": "Malayalam",
+            "caller_status": "known",
+            "speaking_to": "A",
+            "known_facts": 'Tablets: "delivered",\nall 30.',
+            "errand_guide": known_callers.errand_guide(),
         }
     ]
 
 
-UNKNOWN = {"caller_status": "unknown", "speaking_to": "", "known_facts": "", "errand_guide": ""}
+UNKNOWN = {
+    "language": "",
+    "caller_status": "unknown",
+    "speaking_to": "",
+    "known_facts": "",
+    "errand_guide": "",
+}
 
 
 def test_a_number_that_is_no_longer_hers_becomes_unknown(line, live_make, redis, facts_text):
@@ -81,26 +108,26 @@ def test_a_number_that_is_no_longer_hers_becomes_unknown(line, live_make, redis,
     assert known_callers.sync() == 2
     redis()
     live_make.tx.execute("delete from people where id = %s", [removed])
-    line.answers["/cohorts/stream"] = httpx.Response(500)
+    line.answers["/cohorts/upload"] = httpx.Response(500)
     with pytest.raises(httpx.HTTPStatusError):
         known_callers.sync()
-    line.answers["/cohorts/stream"] = saved("processing")
+    line.answers["/cohorts/upload"] = saved("processing")
     redis()
     assert known_callers.sync() == 1  # nobody else changed, and the failed one is sent again
     redis()
     assert known_callers.sync() == 0
-    _, change, _, last = [body["users"] for body in line.bodies("/cohorts/stream")]
-    assert [user["user_phone_number"] for user in change] == ["+919000000003", "+919000000001"]
-    assert change[1]["app_variables"] == UNKNOWN
-    assert last == [{"user_phone_number": "+919000000002", "app_variables": UNKNOWN}]
+    _, change, _, last = sent(line)
+    assert change[0]["phone"] == "+919000000003"
+    assert change[1] == {"phone": "+919000000001"} | UNKNOWN
+    assert last == [{"phone": "+919000000002"} | UNKNOWN]
 
 
 def test_a_failed_update_is_sent_again(line, live_make, redis):
     live_make.person()
-    line.answers["/cohorts/stream"] = httpx.Response(500)
+    line.answers["/cohorts/upload"] = httpx.Response(500)
     with pytest.raises(httpx.HTTPStatusError):
         known_callers.sync()
-    line.answers["/cohorts/stream"] = saved("processing")
+    line.answers["/cohorts/upload"] = saved("processing")
     redis()
     assert known_callers.sync() == 1
 
@@ -124,8 +151,7 @@ def test_somebody_removed_before_sarvam_confirmed_her_is_still_forgotten(line, l
     live_make.tx.execute("delete from people")
     redis()
     assert known_callers.sync() == 1
-    [user] = line.bodies("/cohorts/stream")[-1]["users"]
-    assert (user["user_phone_number"], user["app_variables"]) == ("+919000000001", UNKNOWN)
+    assert sent(line)[-1] == [{"phone": "+919000000001"} | UNKNOWN]
 
 
 def test_an_update_still_being_taken_is_waited_for(line, live_make, redis, facts_text):
@@ -143,8 +169,8 @@ def test_only_registered_people_are_known(line, live_make):
     person = live_make.person(phone="+919000000001", family_phone="+919000000008")
     live_make.contact(person, phone="+919000000009")
     known_callers.sync()
-    [body] = line.bodies("/cohorts/stream")
-    assert [user["user_phone_number"] for user in body["users"]] == ["+919000000001"]
+    [rows] = sent(line)
+    assert [row["phone"] for row in rows] == ["+919000000001"]
 
 
 def test_an_unclear_line_is_not_guessed(line, live_make):
