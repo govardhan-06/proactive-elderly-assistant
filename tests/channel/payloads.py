@@ -1,56 +1,35 @@
-"""The payloads in Sarvam's docs (campaign and inbound webhooks, lists), with made-up numbers.
-What a single outbound call posts back is not documented; it is assumed to have the campaign shape."""
+"""The payloads in Sarvam's docs, with made-up numbers: instant outbound and inbound webhooks, and lists."""
 
 US = "+918040000000"
 ELDER = "elder-app"
 CONNECTOR = "connector-app"
 
 
-def outbound(ref: str, number: str, app_id: str = ELDER, **changes) -> dict:
+def outbound(ref: str, app_id: str = ELDER, **changes) -> dict:
+    """api-reference/instant-outbound/webhook-payload, "Connected call". It never holds the number we rang."""
     return {
-        "app_id": app_id,
-        "app_version": 1,
-        "experiment": None,
         "attempt_id": f"attempt-{ref}",
-        "campaign_id": "c",
-        "cohort_id": "k",
-        "completion_status": "completed",
-        "connectivity_status": "connected",
-        "next_action_status": None,
-        "failure_reason": None,
-        "user_identifier": "user-1001",
-        "user_phone_number": number,
-        "agent_phone_number": US,
+        "status": "connected",
+        "channel_info": {"channel_type": "v2v", "channel_provider": "exotel", "agent_phone_number": US},
+        "app_id": app_id,
+        "app_version": 2,
         "duration": 42.5,
-        "interaction_id": f"20260329/{ref}",
-        "retry_attempt": 0,
-        "executed_at": "2026-03-29T10:30:45+05:30",
-        "start_datetime": "2026-03-29T05:00:32Z",
-        "end_datetime": "2026-03-29T05:01:15Z",
-        "initial_agent_variables": {"ref": ref},
-        "final_agent_variables": {"ref": ref, "heard": "yes"},
-        "output_agent_variables": {"heard": "yes"},
+        "interaction_id": f"20250920/{ref}",
+        "failure_reason": None,
+        "final_agent_variables": {"ref": ref, "brief": "b", "heard": "yes"},
+        "webhook_config": {"url": "https://assistant.test/x", "metadata": {"ref": ref}},
         "interaction_transcript": [
             {"role": "agent", "en_text": "Hello, I am an AI assistant."},
             {"role": "user", "en_text": "Yes, tell me."},
         ],
-        "metadata": {"ref": ref},
     } | changes
 
 
-def not_connected(ref: str, number: str, status: str = "no_answer", **changes) -> dict:
-    nothing = dict.fromkeys(
-        (
-            "duration",
-            "interaction_id",
-            "start_datetime",
-            "end_datetime",
-            "final_agent_variables",
-            "output_agent_variables",
-            "interaction_transcript",
-        )
-    )
-    return outbound(ref, number, completion_status="failed", connectivity_status=status, **nothing | changes)
+def not_connected(ref: str, status: str = "no_answer", **changes) -> dict:
+    """The same page, "No answer" and "Provider failure"."""
+    nothing = dict.fromkeys(("duration", "interaction_id", "final_agent_variables", "interaction_transcript"))
+    reason = "exotel: Phone number is registered under TRAI NDNC" if status == "failed" else None
+    return outbound(ref, **nothing | {"status": status, "failure_reason": reason} | changes)
 
 
 def inbound(number: str, interaction_id: str = "20260828/8448d531-12:47:17-0f1a2cb7", **changes) -> dict:

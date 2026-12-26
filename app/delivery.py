@@ -26,7 +26,12 @@ log = logging.getLogger(__name__)
 
 TO_SERVICES = ("ask_service", "commit")
 LOOKUPS = 3
-INBOX_TRIES = 5
+YES_LASTS = timedelta(hours=12)  # the same limit as the agent's
+TRIES_BEFORE_ALERT = 5  # about 10 minutes
+# A call to us may hold a "cancel", so it is tried hourly for longer than a yes given before it can last.
+INBOUND_TRIES = TRIES_BEFORE_ALERT + 13
+TRIES_FOR_ORIGINAL = 3
+HUNG_UP_S = 5
 
 
 # ---- sending -------------------------------------------------------------------
@@ -79,8 +84,13 @@ def _claim(conversation_id: int) -> dict | None:
         ).fetchone()
         if call is None:
             return None
-        if call["purpose"] == "commit" and _her_call_is_waiting(tx, call["person_id"]):
-            return None  # she may have changed her mind; the scan tries again
+        if call["purpose"] == "commit":
+            if _yes_is_too_old(tx, call):
+                _cancel(tx, call, "her yes is too old")
+                _wake(tx, call, "cancelled")
+                return None
+            if _her_call_is_waiting(tx, call["person_id"]):
+                return None  # she may have changed her mind; the scan tries again
         verdict = guard.may_contact(
             tx,
             call["person_id"],
@@ -117,6 +127,24 @@ def _cancel(tx: db.Tx, call: dict, reason: str) -> None:
         " started_at = null, claimed_until = null where id = %s",
         [reason, call["id"]],
     )
+
+
+def _yes_is_too_old(tx: db.Tx, call: dict) -> bool:
+    """Then nothing was placed, unless an earlier call for the same yes may have done it."""
+    old = tx.execute(
+        "select 1 from commitments m join consents s on s.id = m.consent_id"
+        " where m.id = %s and s.created_at <= %s",
+        [call["commitment_id"], clock.now() - YES_LASTS],
+    ).fetchone()
+    if old:
+        tx.execute(
+            "update commitments set status = 'not_placed', updated_at = %(now)s"
+            " where id = %(id)s and status = 'placing' and not exists (select 1 from conversations"
+            "   where commitment_id = %(id)s"
+            "   and (state in ('starting', 'active', 'lost') or result = 'connected'))",
+            {"now": clock.now(), "id": call["commitment_id"]},
+        )
+    return bool(old)
 
 
 def _her_call_is_waiting(tx: db.Tx, person_id: int) -> bool:
@@ -201,21 +229,19 @@ def look_up(conversation_id: int) -> None:
 
 def _give_up(call: dict) -> None:
     """Result handling reads `lost` from the row; `failed` is only there because a result needs a value."""
+    result = ConversationResult(ref=call["ref"], other_number=call["other_number"], result="failed")
     with db.transaction() as tx:
         lost = tx.execute(
             "update conversations set state = 'lost', ended_at = %s"
             " where id = %s and state in ('starting', 'active')",
             [clock.now(), call["id"]],
         )
-    if not lost.rowcount:
-        return
-    result = ConversationResult(ref=call["ref"], other_number=call["other_number"], result="failed")
-    try:
-        results.handle_result(call["id"], result)
-    except Exception as error:
-        log.error("lost conversation %s could not be handled: %s", call["id"], _describe(error))
-        with db.transaction() as tx:
-            _wake(tx, call, "lost")
+        if not lost.rowcount:
+            return
+        payload = result.model_dump(mode="json")
+        inbox_id = receive(tx, "lookup", f"lost:{call['id']}", call["id"], payload)
+    if inbox_id:
+        process_inbox(inbox_id)
 
 
 def _take_in(call: dict, result: ConversationResult) -> None:
@@ -274,11 +300,26 @@ def process_inbox(inbox_id: int) -> None:
         )
 
 
+class WordsNotReady(Exception):
+    """The call connected, but what was said is not there yet."""
+
+
 def _record(row: dict) -> None:
     """Ends the conversation, then has its meaning worked out. Safe to repeat."""
     inbound = row["dedupe_key"].startswith("inbound:")
-    if row["source"] == "webhook":
-        result = sarvam.read_webhook(row["payload"], inbound)
+    with db.transaction() as tx:
+        call = tx.execute(
+            "select state, other_number from conversations where id = %s", [row["conversation_id"]]
+        ).fetchone()
+    if row["dedupe_key"].startswith("lost:"):
+        if call["state"] == "lost":  # otherwise the real result came after all
+            result = ConversationResult.model_validate(row["payload"])
+            results.handle_result(row["conversation_id"], result)
+        return
+    if row["source"] == "webhook" and inbound:
+        result = sarvam.read_inbound(row["payload"])
+    elif row["source"] == "webhook":
+        result = sarvam.read_outbound(row["payload"], call["other_number"])
     else:
         result = ConversationResult.model_validate(row["payload"])
     result = _with_original_text(row, result)
@@ -307,8 +348,14 @@ def _record(row: dict) -> None:
                     conversation_id,
                 ],
             )
-    if not ignored:
-        results.handle_result(conversation_id, result)
+    if ignored:
+        return
+    if result.result == "connected" and not 0 < result.duration_s < HUNG_UP_S:
+        # our greeting is always said, so no words at all means they are still being written down
+        complete = result.turns and all(turn.original for turn in result.turns)
+        if not result.turns or (not complete and row["attempts"] < TRIES_FOR_ORIGINAL):
+            raise WordsNotReady
+    results.handle_result(conversation_id, result)
 
 
 def _record_inbound(tx: db.Tx, result: ConversationResult) -> tuple[int, bool]:
@@ -344,7 +391,7 @@ def _record_inbound(tx: db.Tx, result: ConversationResult) -> tuple[int, bool]:
 
 def _with_original_text(row: dict, result: ConversationResult) -> ConversationResult:
     """Webhooks may carry English only; the lookups have both. Without them the English is used."""
-    if result.result != "connected" or all(turn.original for turn in result.turns):
+    if result.result != "connected" or (result.turns and all(turn.original for turn in result.turns)):
         return result
     try:
         channel = channels.get_channel()
@@ -364,24 +411,29 @@ def _with_original_text(row: dict, result: ConversationResult) -> ConversationRe
 
 def _try_later(row: dict, error: str) -> None:
     log.error("inbox row %s, try %s: %s", row["id"], row["attempts"], error)
+    tries = INBOUND_TRIES if row["dedupe_key"].startswith("inbound:") else TRIES_BEFORE_ALERT
+    late = row["attempts"] >= TRIES_BEFORE_ALERT
+    wait = timedelta(hours=1) if late else timedelta(minutes=row["attempts"])
+    now = clock.now()
     with db.transaction() as tx:
-        if row["attempts"] < INBOX_TRIES:
-            tx.execute(
-                "update inbox set claimed_until = %s, error = %s where id = %s",
-                [clock.now() + timedelta(minutes=row["attempts"]), error, row["id"]],
-            )
-            return
         saved = tx.execute(
-            "update inbox set processed_at = %s, payload = null, error = %s where id = %s"
-            " returning conversation_id",
-            [clock.now(), error, row["id"]],
+            "update inbox set claimed_until = %s, error = %s where id = %s returning conversation_id",
+            [now + wait, error, row["id"]],
         ).fetchone()
         call = tx.execute(
             "select id, person_id, errand_id from conversations where id = %s", [saved["conversation_id"]]
         ).fetchone() or {"id": None, "person_id": None}
-        text = "We could not read what was said on a call. Please check with her."
-        actions.record_event(
-            tx, call["person_id"], "call_unread", text, level="amber", conversation_id=call["id"]
+        if row["attempts"] == TRIES_BEFORE_ALERT:
+            text = "We could not work out what was said on a call. Please check with her."
+            actions.record_event(
+                tx, call["person_id"], "call_unread", text, level="amber", conversation_id=call["id"]
+            )
+        if row["attempts"] < tries:
+            return
+        tx.execute("update inbox set processed_at = %s, payload = null where id = %s", [now, row["id"]])
+        tx.execute(  # with no reading: it counts as unclear, and nothing waits for it any longer
+            "update conversations set read_at = %s where id = %s and state = 'ended' and read_at is null",
+            [now, call["id"]],
         )
         if call["person_id"]:
             _wake(tx, call, "unread")

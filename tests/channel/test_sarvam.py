@@ -73,26 +73,25 @@ def test_missing_settings_are_named(sarvam_settings, monkeypatch):
 
 
 def test_the_documented_connected_payload():
-    payload = payloads.outbound("r-1", NUMBER, something_new={"x": 1})
-    result = sarvam.read_webhook(payload, inbound=False)
+    payload = payloads.outbound("r-1", something_new={"x": 1})
+    result = sarvam.read_outbound(payload, NUMBER)
     assert (result.ref, result.provider_id, result.result) == ("r-1", "attempt-r-1", "connected")
     assert (result.other_number, result.duration_s, result.inbound) == (NUMBER, 42.5, False)
     assert [(t.role, t.original, t.english) for t in result.turns] == [
         ("agent", None, "Hello, I am an AI assistant."),
         ("user", None, "Yes, tell me."),
     ]
-    assert result.output_variables == {"heard": "yes"}
-    assert result.started_at == datetime(2026, 3, 29, 5, 0, 32, tzinfo=UTC)
+    assert result.output_variables == {"heard": "yes"}  # what we sent is left out
 
 
 @pytest.mark.parametrize("status", ["busy", "no_answer", "failed"])
 def test_the_documented_payload_of_a_call_that_did_not_connect(status):
-    result = sarvam.read_webhook(payloads.not_connected("r-1", NUMBER, status), inbound=False)
+    result = sarvam.read_outbound(payloads.not_connected("r-1", status), NUMBER)
     assert (result.result, result.turns, result.duration_s) == (status, [], 0)
 
 
 def test_the_documented_inbound_payload():
-    result = sarvam.read_webhook(payloads.inbound(NUMBER, new_field=1), inbound=True)
+    result = sarvam.read_inbound(payloads.inbound(NUMBER, new_field=1))
     assert (result.inbound, result.result, result.other_number) == (True, "connected", NUMBER)
     assert result.interaction_id == "20260828/8448d531-12:47:17-0f1a2cb7"
     assert result.turns[1].original == "എന്റെ ഓർഡർ വേണ്ട."
@@ -100,13 +99,13 @@ def test_the_documented_inbound_payload():
 
 def test_an_inbound_call_nobody_spoke_on_parses():
     payload = payloads.inbound(NUMBER, interaction_transcript=None, output_agent_variables=None)
-    assert sarvam.read_webhook(payload, inbound=True).turns == []
+    assert sarvam.read_inbound(payload).turns == []
 
 
 @pytest.mark.parametrize("status", [None, "ringing"])
 def test_an_unclear_outcome_is_never_read_as_not_connected(status):
     with pytest.raises(ValueError):
-        sarvam.read_webhook(payloads.not_connected("r-1", NUMBER, status), inbound=False)
+        sarvam.read_outbound(payloads.not_connected("r-1", status), NUMBER)
 
 
 def test_a_lost_call_is_found_by_ref_with_both_languages(provider):
@@ -195,12 +194,13 @@ def test_a_connected_attempt_wins_over_a_failed_one(provider):
     assert provider.channel.lookup("r-1", SINCE).result == "connected"
 
 
-def test_recent_inbound_skips_dashboard_tests_and_calls_still_running(provider):
+def test_recent_inbound_skips_dashboard_tests_and_calls_that_cannot_be_read_yet(provider):
     provider.answers["/elder-app/interactions"] = {
         "items": [
             payloads.interaction("in-1", NUMBER, channel_direction="inbound"),
             payloads.interaction("in-2", NUMBER, is_debug_call=1),
             payloads.interaction("in-3", NUMBER, end_datetime=None),
+            payloads.interaction("in-4", NUMBER, original_transcript=[], translate_transcript=[]),
         ]
     }
     [result] = provider.channel.recent_inbound(SINCE)
