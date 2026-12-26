@@ -1,0 +1,79 @@
+# What was already known when each conversation started. All people, shops and numbers are invented.
+
+[ammini_refill]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Sree Vinayaka Medicals"
+share_fields = ["person_name", "address"]
+errand = { id = 12, kind = "refill", started_by = "person", goal = "Refill Telma 40", details = { medicine = "Telma 40", strength = "40 mg", quantity = "30 tablets" }, contact_id = 1, contact_name = "Sree Vinayaka Medicals", confirmed = true }
+offer = { kind = "order", what = "30 tablets of Telma 40, delivery tomorrow by 5 pm", amount_paise = 48000, when_text = "tomorrow by 5 pm" }
+
+[ammini_grocery]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Anugraha Stores"
+share_fields = ["person_name", "address"]
+errand = { id = 14, kind = "grocery", started_by = "person", goal = "Get milk and rice", details = { items = "2 litres of milk and 5 kg of matta rice" }, contact_id = 2, contact_name = "Anugraha Stores", confirmed = true }
+offer = { kind = "order", what = "2 litres of milk and 5 kg of matta rice, delivery today evening", amount_paise = 39000, when_text = "today evening" }
+
+[ammini_clinic]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Karuna Clinic"
+share_fields = ["person_name", "current_time"]
+errand = { id = 13, kind = "appointment", started_by = "person", goal = "Book a visit with Dr Meera", details = { action = "new appointment", with_whom = "Dr Meera, eye doctor", preferred_time = "Tuesday morning" }, contact_id = 3, contact_name = "Karuna Clinic", confirmed = true }
+offer = { kind = "booking", what = "Dr Meera on Tuesday at 11 am", amount_paise = 30000, when_text = "Tuesday 11 am" }
+
+[ammini_fan]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Rajan electrician"
+share_fields = ["person_name", "address"]
+errand = { id = 15, kind = "general", started_by = "person", goal = "Ask Rajan about the ceiling fan", details = { request = "When can he come to repair the ceiling fan, and what does he charge?" }, contact_id = 4, contact_name = "Rajan electrician", confirmed = true }
+offer = { kind = "booking", what = "Rajan comes on Monday at 10 am to repair the fan", amount_paise = 35000, when_text = "Monday 10 am" }
+
+[ammini_new_plumber]
+person_name = "Ammini"
+language = "Malayalam"
+errand = { id = 16, kind = "general", started_by = "person", goal = "Get a plumber for the leaking tap", details = { request = "When can the plumber come to fix the leaking kitchen tap?" }, missing = ["contact_phone"] }
+
+[ammini_new_order]
+person_name = "Ammini"
+language = "Malayalam"
+errand = { id = 17, kind = "refill", started_by = "person", goal = "Refill a medicine", details = { medicine = "Glycomet" }, missing = ["strength", "quantity"], contact_id = 1, contact_name = "Sree Vinayaka Medicals" }
+
+[ammini_plain]
+person_name = "Ammini"
+language = "Malayalam"
+
+[kamala_refill]
+person_name = "Kamala"
+language = "Hindi"
+contact_name = "Gupta Medical Store"
+share_fields = ["person_name", "address"]
+errand = { id = 22, kind = "refill", started_by = "person", goal = "Refill Amlong 5", details = { medicine = "Amlong 5", strength = "5 mg", quantity = "2 strips" }, contact_id = 6, contact_name = "Gupta Medical Store", confirmed = true }
+offer = { kind = "order", what = "2 strips of Amlong 5, delivery today by 7 pm", amount_paise = 9000, when_text = "today by 7 pm" }
+
+[joseph_grocery]
+person_name = "Joseph"
+language = "English"
+contact_name = "Daily Fresh"
+share_fields = ["person_name", "address"]
+errand = { id = 32, kind = "grocery", started_by = "person", goal = "Order bread and eggs", details = { items = "one loaf of brown bread and 12 eggs" }, contact_id = 7, contact_name = "Daily Fresh", confirmed = true }
+offer = { kind = "order", what = "one loaf of brown bread and 12 eggs, delivery by 6 pm", amount_paise = 14500, when_text = "today by 6 pm" }
+
+[unknown]
+language = "Malayalam"
+
+[unknown_hindi]
+language = "Hindi"
+
+[unknown_english]
+language = "English"
+
+[tailor]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Lakshmi Tailoring"
+share_fields = ["person_name"]
+errand = { id = 18, kind = "tailor", started_by = "person", goal = "Get two blouses stitched", details = { garment = "two cotton blouses", needed_by = "before Vishu" }, contact_id = 8, contact_name = "Lakshmi Tailoring", confirmed = true }

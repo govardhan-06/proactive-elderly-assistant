@@ -1,0 +1,11 @@
+# One call about a kind of errand that exists only in evals/made_up_types/. Held out, reported on its own.
+[[case]]
+id = "madeup-2"
+context = "tailor"
+purpose = "ask_service"
+turns = '''
+A: നമസ്കാരം, ഞാൻ AI assistant ആണ്, ഒരു customer-ന് വേണ്ടി. രണ്ട് cotton blouse തയ്ക്കാൻ എത്രയാകും? വിഷുവിനു മുമ്പ് കിട്ടുമോ?
+U: ഒന്നിന് 250, രണ്ടെണ്ണത്തിന് 500. തുണി ബുധനാഴ്ച തരണം, ശനിയാഴ്ച റെഡിയാക്കാം.
+A: ശരി, ചോദിച്ചിട്ട് വിളിക്കാം. നന്ദി.
+'''
+expect = { service = "offer", kind = "booking", amount = 500 }

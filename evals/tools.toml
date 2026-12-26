@@ -1,0 +1,72 @@
+# The agent's tools as the decision cases offer them. `ids` are the arguments a choice is compared on; their
+# choices come from the case. Written before app/agent existed: when its wording differs, copy it here and rerun.
+
+[start_errand]
+description = "Start working on an open item, a supply that is running out, or a due reminder that carries a task."
+ids = ["what"]
+parameters.kind = { type = "string", enum = ["appointment", "general", "grocery", "refill"], description = "kind of errand" }
+
+[change_errand]
+description = "Change an errand as she asked: the old one is cancelled and a new one with the new details is opened."
+ids = ["item"]
+
+[find]
+description = "Look up a shop, a person or a phone number outside."
+ids = ["what"]
+
+[ask_elder]
+description = "Ring her: about missing details and whether to go ahead, or to get her yes to an offer."
+ids = ["errand", "about"]
+
+[call_service]
+description = "Ring the shop, clinic or person of this errand to ask. Commits to nothing."
+ids = ["errand"]
+
+[commit]
+description = "Ring them to place the order or booking she said yes to."
+ids = ["offer"]
+
+[tell_elder]
+description = "Ring her and tell her every result and answer she has not heard yet."
+
+[answer]
+description = "Answer her question, or say what cannot be done."
+ids = ["item"]
+
+[set_reminder]
+description = "Save the reminder she asked for."
+ids = ["item"]
+
+[remember]
+description = "Save what she asked to have remembered."
+ids = ["item"]
+
+[forget]
+description = "Delete the memory or stop the reminder she named."
+ids = ["item"]
+
+[tell_family]
+description = "Ring her family contact with the message she asked to pass on."
+ids = ["item"]
+
+[notify_family]
+description = "Put a line on the family's page: something only they can settle."
+ids = ["what"]
+parameters.reason = { type = "string", enum = ["needs_a_decision", "could_not_reach_her", "could_not_reach_service", "not_possible"] }
+
+[schedule]
+description = "Wake up later for this errand or supply."
+ids = ["what"]
+parameters.at = { type = "string", description = "local time, like 2027-01-31T10:00" }
+
+[cancel_schedule]
+description = "Drop one of your own planned wake-ups."
+ids = ["wakeup"]
+
+[close_errand]
+description = "Give up on an errand; what happened is worked out from the facts."
+ids = ["errand"]
+
+[do_nothing]
+description = "Stop here because nothing useful needs doing now."
+parameters.reason = { type = "string" }

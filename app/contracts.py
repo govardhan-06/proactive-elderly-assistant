@@ -216,7 +216,7 @@ class Reading(Shape):
     safety: Safety
     identity_confirmed: bool = False       # she said who she is before anything was disclosed
     handed_over: bool = False
-    heard: bool = False                    # tell_elder, tell_family: the message was listened to
+    heard: bool = False                    # every call we place to her or her family: what we had to tell was listened to
     reaction: Literal["yes", "no", "ignored"] | None = None  # to something we raised ourselves
     details_confirmed: bool = False        # ask_elder about details
     details: dict[str, str] = {}
