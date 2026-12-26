@@ -4,9 +4,9 @@ from datetime import timedelta
 
 import pytest
 
-from app import clock
+from app import clock, fakes
 from app.agent import registry, tidy
-from app.contracts import Answer, Change
+from app.contracts import Answer, Change, Found
 from app.db import FOREVER
 from tests.agent.phone import USAGE
 
@@ -143,3 +143,27 @@ def test_a_cancel_says_what_really_happened(world, active, words):
     tidy.tidy(world.tx, world.wake)
     assert words in world.one("select data->'answer'->>'text' from items where id = %s", item)
     assert world.one("select status from items where id = %s", item) == "handled"
+
+
+# ---- what a search hears
+@pytest.mark.parametrize(
+    "contact_name, expected", [("plumber", "plumber"), (None, "general"), ("Sample Child", "general")]
+)
+def test_a_search_never_hears_the_goal_of_an_errand(world, monkeypatch, contact_name, expected):
+    finder = fakes.FakeFinder(Found(name="F", phone="98000 00001", text="", source_url="u"))
+    monkeypatch.setattr(fakes, "get_finder", lambda: finder)
+    details = {"request": "x"} | ({"contact_name": contact_name} if contact_name else {})
+    errand = world.errand(
+        "general", contact=False, goal="her knee surgery", has_personal=True, details=details
+    )
+    registry.TOOLS["find"].prepare(world.state(), {"what": f"errand:{errand}"})
+    assert finder.searches == [(expected, "Hilltown")]
+
+
+def test_a_search_for_a_question_leaves_out_her_medicine(world, monkeypatch):
+    finder = fakes.FakeFinder()
+    monkeypatch.setattr(fakes, "get_finder", lambda: finder)
+    world.supply(value="Mednol 5 mg")
+    item = world.item(text="When does the shop that sells Mednol open?")
+    registry.TOOLS["find"].prepare(world.state(), {"what": f"item:{item}"})
+    assert "Mednol" not in finder.searches[0][0] and "shop" in finder.searches[0][0]

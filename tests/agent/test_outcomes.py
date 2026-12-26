@@ -242,7 +242,8 @@ def test_find_saves_the_first_usable_number_as_new_and_searches_without_her_deta
     monkeypatch.setattr(fakes, "get_finder", lambda: finder)
     world.supply(value="Mednol")
     goal = f"plumber for Testa Person at 12 Rose Street, who takes Mednol, ring {world.phone}"
-    errand = world.errand("general", contact=False, goal=goal, confirmed=False)
+    details = {"request": "mend the tap", "contact_name": goal}
+    errand = world.errand("general", contact=False, details=details, confirmed=False)
     choice = {"what": f"errand:{errand}"}
     found = registry.TOOLS["find"].prepare(world.state(), choice)
     assert registry.attempt(world.tx, world.wake, "find", choice, found).allowed
