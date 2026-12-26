@@ -1,0 +1,16 @@
+# Exists only for the evals: the models must handle a kind of errand they have never seen from its file alone.
+use_when = "She wants clothes stitched, altered or mended by a tailor."
+find_out = ["stitching charge", "day the cloth must be given", "day it will be ready"]
+share_before_yes = ["garment", "needed_by"]
+share_after_yes = ["person_name"]
+commits = ["booking"]
+guidance = ["Say the charge for each piece and the total. She decides."]
+
+[[fields]]
+name = "garment"
+ask = "What should be stitched or altered?"
+
+[[fields]]
+name = "needed_by"
+ask = "By when do you need it?"
+required = false
