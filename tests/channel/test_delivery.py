@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app import delivery, results
+from app import delivery, guard, results
 from app.agent import wording
 from app.channels import known_callers
 from app.config import settings
@@ -70,6 +70,21 @@ def test_a_call_is_placed_once(live_make, call, fake_channel, morning):
     assert len(out.webhook_token) >= 43
     assert row["variables"] == out.variables
     assert (out.variables["purpose"], out.variables["known_facts"]) == ("tell_elder", "her facts")
+
+
+def test_the_guard_is_asked_about_the_newest_reminder_a_person_set(
+    live_make, person, call, fake_channel, monkeypatch, morning
+):
+    ids = {}
+    for minutes, who in ((9, "person"), (5, "family"), (1, "agent")):
+        since = morning - timedelta(minutes=minutes)
+        ids[who] = live_make.row("reminders", person_id=person, text="t", created_by=who, pending_since=since)
+        live_make.row("topics", conversation_id=call, person_id=person, reminder_id=ids[who])
+    asked = []
+    real = guard.may_contact
+    monkeypatch.setattr(guard, "may_contact", lambda *a, **k: asked.append(a[5]) or real(*a, **k))
+    delivery.deliver(call)
+    assert asked == [ids["family"]]
 
 
 def test_a_service_never_gets_her_facts(live_make, commit, fake_channel):
