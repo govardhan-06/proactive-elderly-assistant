@@ -4,6 +4,7 @@ import pytest
 
 from app import clock, state
 from app.contracts import AgentState, ErrandDraft, Item
+from app.db import FOREVER
 
 OFFER = {"service": {"result": "offer", "offer": {"kind": "order", "what": "x", "amount_paise": 48000}}}
 
@@ -140,7 +141,7 @@ def test_pausing_everything_or_a_number_we_may_not_ring_is_never_read_as_calls_a
     make.conversation(her, "tell_elder", other_number=her_phone(tx, her))  # ours, and still going
     tx.execute("update switches set is_on = true where name = 'pause_everything'")
     loaded = state.load_state(tx, wake(make, her))
-    assert loaded.calls_allowed_from == clock.now() + timedelta(minutes=2)
+    assert loaded.calls_allowed_from == FOREVER
     assert loaded.errands[0].may_ring_service.status == "not_now"
     tx.execute("update switches set is_on = false where name = 'pause_everything'")
     monkeypatch.setattr(state.settings, "dial_mode", "test_phones")

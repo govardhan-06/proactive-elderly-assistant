@@ -59,6 +59,7 @@ class ErrandFacts(ErrandView):
     answer: str | None = _hidden(None)
     fraud: str = _hidden("no")  # worst reading of any call with the service
     commitment_id: int | None = _hidden(None)
+    lapsed_commitment_id: int | None = _hidden(None)  # her yes ran out before anybody was reached
     commitment_offer_id: int | None = _hidden(None)
     commit_failed: int = _hidden(0)  # calls that certainly did not connect
     commit_unsure: bool = _hidden(False)  # one may have connected and nobody knows what was said
@@ -171,7 +172,7 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
         reminders=[
             {**r, "next_at": _local(r["next_at"], now)}
             for r in tx.execute(
-                "select id, text, repeat, next_at, pending_since is not null as due_now,"
+                "select id, text, repeat, next_at, created_by, pending_since is not null as due_now,"
                 " task is not null as has_task from reminders where person_id = %s and active order by id",
                 [person_id],
             )
@@ -276,12 +277,22 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         [errand_id],
     ).fetchone()
 
+    lapsed = None
     if offer:
+        too_old = offer["said_yes_at"] and offer["said_yes_at"] <= clock.now() - YES_LASTS
         used = commitment and commitment["offer_id"] == offer["id"]
-        # a yes nobody used runs out, and its offer with it: there is one consent per offer
-        too_old = offer["said_yes_at"] and not used and offer["said_yes_at"] <= clock.now() - YES_LASTS
-        if too_old or offer["contact_id"] != e["contact_id"]:  # or it is from the number it had before
+        if used and too_old and e["outcome"] is None and commitment["status"] in ("placing", "not_placed"):
+            tried = [c for c in calls if c["commitment_id"] == commitment["id"]]
+            used = len(tried) >= 3 or any(c["running"] or c["result"] == "connected" for c in tried)
+            used = used or any(c["state"] == "lost" for c in tried)
+            lapsed = None if used else commitment  # it reached nobody
+        elif commitment and not used and commitment["status"] == "not_placed":
+            lapsed = commitment  # and there has been a new offer since
+        # an unused yes runs out, and its offer with it: there is one consent per offer
+        if (too_old and not used) or offer["contact_id"] != e["contact_id"]:  # or its number was replaced
             offer = None
+    if lapsed:
+        commitment = None
     offer_id = offer["id"] if offer else None
 
     done = [c for c in calls if not c["running"]]
@@ -345,6 +356,7 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         answer=e["answer"],
         fraud="yes" if "yes" in frauds else "unsure" if "unsure" in frauds else "no",
         commitment_id=commitment and commitment["id"],
+        lapsed_commitment_id=lapsed and lapsed["id"],
         commitment_offer_id=commitment and commitment["offer_id"],
         commit_failed=sum(c["state"] == "ended" and c["result"] != "connected" for c in commits),
         commit_unsure=any(c["state"] == "lost" or c["result"] == "connected" for c in commits),
@@ -454,7 +466,9 @@ def _may_ring(
             "   and purpose <> 'inbound' and state in ('queued', 'starting', 'active')) as ours",
             [person_id, number],
         ).fetchone()
-        if row["stopped"] or not row["ours"]:
+        if row["stopped"]:  # actions.start_everything wakes the agent
+            return verdict.model_copy(update={"until": FOREVER})
+        if not row["ours"]:
             return verdict.model_copy(update={"until": now + BUSY_GAP})
     return verdict
 
@@ -573,7 +587,7 @@ def _waiting_items(tx: Tx, person_id: int) -> list[int]:
 def _memory(tx: Tx, person_id: int, today: date) -> list[dict[str, Any]]:
     """`raised`: some errand already answered this due date. `in_progress`: one is open now."""
     rows = tx.execute(
-        "select m.id, m.kind, m.key, m.value, m.data, m.contact_id, m.due_on,"
+        "select m.id, m.kind, m.key, m.value, m.data, m.source, m.contact_id, m.due_on,"
         " exists (select 1 from errands e where e.memory_id = m.id and e.memory_due_on = m.due_on) as raised,"
         " exists (select 1 from errands e where e.memory_id = m.id and e.status = 'open') as in_progress"
         " from memory m where m.person_id = %s and m.active and (m.expires_on is null or m.expires_on >= %s)"

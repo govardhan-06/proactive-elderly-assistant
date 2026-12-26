@@ -4,16 +4,23 @@ After tidy() nothing of hers is open without a next step: a tool the model may u
 wake-up that is coming, or a deferred wake-up for the first moment it can go on.
 """
 
+from datetime import datetime, timedelta
+
+from psycopg.types.json import Jsonb
+
 from app import actions
 from app.agent import outcomes
 from app.agent.registry import Rules, rules
 from app.agent.tools import calls, errands
 from app.agent.tools.base import close_item, number_of
 from app.contracts import ErrandDraft
-from app.db import Tx
+from app.db import FOREVER, Tx
 from app.state import State, load_state
 
 RESULT_IS_THERE = ("done", "answered")
+LONGEST_UNPROVEN_PAUSE = timedelta(hours=24)  # anyone can fake her number and silence her reminders
+CANCELLED = "Cancelled."
+MAYBE_PLACED = "This may already have been placed, so it could not be stopped. Please check with them."
 
 
 def tidy(tx: Tx, wakeup_id: int) -> tuple[State, Rules]:
@@ -84,6 +91,12 @@ def _settle(tx: Tx, state: State) -> bool:
 def _settle_errands(tx: Tx, state: State) -> bool:
     changed = False
     for errand in state.errands:
+        if errand.lapsed_commitment_id:  # makes room for a new yes; the facts already leave it out
+            tx.execute(
+                "update commitments set status = 'not_placed', updated_at = %s"
+                " where id = %s and status = 'placing'",
+                [state.now, errand.lapsed_commitment_id],
+            )
         if errand.outcome is None:
             if outcome := outcomes.work_out(errand):
                 outcomes.save(tx, state.person_id, errand, outcome)
@@ -113,7 +126,9 @@ def _settle_items(tx: Tx, state: State) -> bool:
             continue
         if item.type == "errand" and not item.errand.allowed:
             errands.open_item(tx, state, item_id, outcome="not_allowed")
-        elif item.type == "change" and item.change.action != "update":
+        elif item.type == "change" and item.change.action == "update":
+            _stop_old_order(tx, state, item_id)
+        elif item.type == "change":
             _apply_change(tx, state, item_id)
         elif item.type == "tell_family" and state.item_facts[item_id].heard:
             close_item(tx, item_id)
@@ -146,18 +161,54 @@ def _drop_what_waited_in_vain(tx: Tx, state: State) -> None:
         actions.record_event(tx, state.person_id, "dropped", text)
 
 
+def _stop_old_order(tx: Tx, state: State, item_id: int) -> None:
+    """A change to an errand whose order may go out any moment does not wait for the model."""
+    change = state.item(item_id).change
+    errand = next((e for e in state.errands if e.id == change.errand_id), None)
+    if not errand or errand.outcome or errand.commitment != "placing" or errand.commit_unsure:
+        return
+    if errands.new_details(errand, change.details) and not errands.change_errand(tx, state, item_id):
+        _show_result(tx, item_id, MAYBE_PLACED)
+
+
+def _show_result(tx: Tx, item_id: int, text: str) -> None:
+    """The page shows it in place of "Done."."""
+    saved = Jsonb({"answer": {"text": text}})
+    tx.execute("update items set data = data || %s where id = %s", [saved, item_id])
+
+
 def _apply_change(tx: Tx, state: State, item_id: int) -> None:
     """Stopping is always safe, so it needs no model. An unclear cancel stops all that can be stopped."""
     change = state.item(item_id).change
+    unproven = state.item_facts[item_id].trust == "unverified"
+    result = None
     open_errands = [errand.id for errand in state.errands if not errand.outcome]
     if change.action == "cancel" and change.errand_id in [*open_errands, None]:
-        for errand_id in open_errands if change.errand_id is None else [change.errand_id]:
-            actions.cancel_errand(tx, state.person_id, errand_id)
+        ids = open_errands if change.errand_id is None else [change.errand_id]
+        cancelled = [actions.cancel_errand(tx, state.person_id, errand_id) for errand_id in ids]
+        result = CANCELLED if all(cancelled) else MAYBE_PLACED
     elif change.action == "pause" and change.errand_id is None:
-        actions.pause(tx, state.person_id)
-    elif change.action == "resume" and change.errand_id is None:
+        until = _pause_end(state, change.details.get("until"))
+        actions.pause(
+            tx, state.person_id, min(until, state.now + LONGEST_UNPROVEN_PAUSE) if unproven else until
+        )
+    elif change.action == "resume" and change.errand_id is None and not unproven:
         actions.resume(tx, state.person_id)
     else:
         return leave_to_family(tx, state, f"item:{item_id}")
-    actions.record_event(tx, state.person_id, change.action, f"As asked: {state.item(item_id).text}")
+    text = state.item(item_id).text
+    actions.record_event(tx, state.person_id, change.action, f"{result or 'Done.'} Asked: {text}")
+    if unproven:
+        text = f"A call from her number asked for this, and we cannot be sure it was her: {text}"
+        actions.record_event(tx, state.person_id, "unconfirmed_change", text, level="amber")
+    if result:
+        _show_result(tx, item_id, result)
     close_item(tx, item_id)
+
+
+def _pause_end(state: State, until: str | None) -> datetime:
+    try:
+        moment = datetime.fromisoformat(until or "")
+    except ValueError:
+        return FOREVER
+    return moment if moment.tzinfo else moment.replace(tzinfo=state.now.tzinfo)
