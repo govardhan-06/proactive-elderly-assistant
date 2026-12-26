@@ -28,9 +28,18 @@ def record_event(
 ) -> int:
     """A line of history. Amber and red are alerts for the family; person_id None is for the operator only."""
     return tx.execute(
-        "insert into events (person_id, kind, text, level, errand_id, conversation_id, evidence)"
-        " values (%s, %s, %s, %s, %s, %s, %s) returning id",
-        [person_id, kind, text, level, errand_id, conversation_id, Jsonb(evidence) if evidence else None],
+        "insert into events (person_id, kind, text, level, errand_id, conversation_id, evidence, created_at)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        [
+            person_id,
+            kind,
+            text,
+            level,
+            errand_id,
+            conversation_id,
+            Jsonb(evidence) if evidence else None,
+            clock.now(),
+        ],
     ).fetchone()["id"]
 
 
