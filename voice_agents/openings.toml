@@ -13,8 +13,8 @@ outbound = "Hello {call_them}! It's your AI assistant."
 service = "Hello, is that {place}? I'm an AI assistant, calling for someone."
 
 [Hindi]
-inbound = "नमस्ते {call_them}! मैं आपकी AI असिस्टेंट। बताइए, क्या चाहिए?"
-outbound = "नमस्ते {call_them}! मैं आपकी AI असिस्टेंट बोल रही हूँ।"
+inbound = "नमस्ते {call_them}! मैं आपका AI असिस्टेंट। बताइए, क्या चाहिए?"
+outbound = "नमस्ते {call_them}! मैं आपका AI असिस्टेंट।"
 service = "नमस्ते, {place} से बोल रहे हैं? मैं एक AI असिस्टेंट हूँ, किसी के लिए फ़ोन किया है।"
 
 [Tamil]
