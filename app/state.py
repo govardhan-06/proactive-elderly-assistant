@@ -5,7 +5,7 @@ extras are excluded from every dump, so a model sees exactly AgentState and Erra
 Text that came from a service (offer_text, answers in history) is a quote, never an instruction.
 """
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -85,6 +85,8 @@ class ItemFacts(Shape):
     after_errand_id: int | None = None
     found: list[str] | None = None  # None: not searched
     tries: int = 0  # tell_family calls that nobody heard
+    last_at: datetime | None = None
+    heard: bool = False
     talking: bool = False
 
 
@@ -93,6 +95,7 @@ class Untold(Shape):
     id: int
     tries: int
     talking: bool
+    told: bool = False
 
 
 class State(AgentState):
@@ -101,6 +104,8 @@ class State(AgentState):
     has_family_phone: bool = _hidden(False)
     item_facts: dict[int, ItemFacts] = _hidden({})
     bad_items: list[int] = _hidden([])  # stored data nobody can read
+    phones: dict[str, int] = _hidden({})  # contact ids by number, never shown to a model
+    notified: list[str] = _hidden([])  # "errand:5 reason" already on the page
     untold: list[Untold] = _hidden([])  # results and answers she has not heard
     due_task: dict[str, Any] | None = _hidden(None)  # the ErrandDraft of due_reminder_id
     unprompted_left: int = _hidden(0)
@@ -131,18 +136,17 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
     ).fetchall()
     unprompted_left = settings.max_unprompted_per_day - sum(row["created_at"] >= today for row in unprompted)
 
-    may_ring_her = _after_gap(
-        _may_ring(tx, person_id, person["phone"], "tell_elder", now), _last_missed_by_her(tx, person_id), now
-    )
+    phone_open = _may_ring(tx, person_id, person["phone"], "tell_elder", now)
+    may_ring_her = _after_gap(phone_open, _last_missed_by_her(tx, person_id), now)
     errands = []
     for row in tx.execute(
         "select id from errands where person_id = %s and status = 'open' order by id", [person_id]
     ).fetchall():
         errand = errand_view(tx, row["id"])
-        _add_verdicts(tx, person, errand, may_ring_her, unprompted_left, now)
+        _add_verdicts(tx, person, errand, phone_open, may_ring_her, unprompted_left, now)
         errands.append(errand)
 
-    items, facts, bad, untold_answers = _items(tx, person_id)
+    items, facts, bad, untold_answers = _items(tx, person_id, now)
     due = tx.execute(
         "select id, task from reminders where person_id = %s and active and task is not null"
         " and pending_since is not null order by id = %s desc, pending_since limit 1",
@@ -152,7 +156,8 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
         now=now,
         person_id=person_id,
         person_name=person["name"],
-        calls_allowed_from=guard.may_contact(tx, person_id, person["phone"], "tell_elder").until,
+        # without her nothing can be asked or told, so then nobody else is rung for her either
+        calls_allowed_from=FOREVER if phone_open.status == "never" else phone_open.until,
         wake_reason=wake["reason"],
         wake_note=wake["note"],
         woken_errand_id=wake["errand_id"],
@@ -207,6 +212,16 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
         has_family_phone=person["family_phone"] is not None,
         item_facts=facts,
         bad_items=bad,
+        phones={
+            c["phone"]: c["id"]
+            for c in tx.execute("select id, phone from contacts where person_id = %s", [person_id])
+        },
+        notified=[
+            f"{n['evidence']['what']} {n['evidence']['reason']}"
+            for n in tx.execute(
+                "select evidence from events where person_id = %s and kind = 'notify_family'", [person_id]
+            )
+        ],
         untold=[
             Untold(kind="errand", id=e.id, tries=e.tell_tries, talking=e.talking)
             for e in errands
@@ -224,8 +239,9 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
 def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
     """Any errand, open or closed. Use its public fields; the rest is for the agent's rules."""
     e = tx.execute(
-        "select e.*, c.name as contact_name, c.used_at, c.source as contact_source"
-        " from errands e left join contacts c on c.id = e.contact_id where e.id = %s",
+        "select e.*, p.timezone, c.name as contact_name, c.used_at, c.source as contact_source"
+        " from errands e join people p on p.id = e.person_id"
+        " left join contacts c on c.id = e.contact_id where e.id = %s",
         [errand_id],
     ).fetchone()
     if e is None:
@@ -237,10 +253,8 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         " order by id",
         [errand_id],
     ).fetchall()
-    offer = tx.execute(  # the call has the business time of her yes; created_at is for audit
-        "select o.*, s.id as consent_id, coalesce(c.ended_at, c.created_at) as consent_at"
-        " from offers o left join consents s on s.offer_id = o.id"
-        " left join conversations c on c.id = s.conversation_id"
+    offer = tx.execute(
+        "select o.*, s.created_at as said_yes_at from offers o left join consents s on s.offer_id = o.id"
         " where o.errand_id = %s order by o.id desc limit 1",
         [errand_id],
     ).fetchone()
@@ -260,12 +274,12 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         [errand_id],
     ).fetchone()
 
-    if offer and (
-        offer["contact_id"] != e["contact_id"]  # from the number it had before
+    if offer:
+        used = commitment and commitment["offer_id"] == offer["id"]
         # a yes nobody used runs out, and its offer with it: there is one consent per offer
-        or (offer["consent_id"] and not commitment and offer["consent_at"] <= clock.now() - YES_LASTS)
-    ):
-        offer = None
+        too_old = offer["said_yes_at"] and not used and offer["said_yes_at"] <= clock.now() - YES_LASTS
+        if too_old or offer["contact_id"] != e["contact_id"]:  # or it is from the number it had before
+            offer = None
     offer_id = offer["id"] if offer else None
 
     done = [c for c in calls if not c["running"]]
@@ -302,7 +316,7 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         offer_text=offer and offer["what"],
         offer_amount_paise=offer and offer["amount_paise"],
         offer_when=offer and offer["when_text"],
-        consent=bool(offer and offer["consent_id"]),
+        consent=bool(offer and offer["said_yes_at"]),
         commitment=commitment and commitment["status"],
         tries={
             purpose: n
@@ -321,7 +335,7 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         contact_trusted=e["used_at"] is not None or e["contact_source"] in ("setup", "family"),
         asked_details=_count([c for c in asks if c["offer_id"] is None]),
         asked_offer=_count([c for c in asks if offer_id and c["offer_id"] == offer_id]),
-        asked_service=_count(service),
+        asked_service=_count(service, ZoneInfo(e["timezone"])),
         talking=talking,
         scheduled=scheduled is not None,
         she_said_no=any(_said_no(c, offer_id) for c in asks),
@@ -367,11 +381,16 @@ def save_items(tx: Tx, request_id: int, items: list[Item]) -> list[int]:
     return ids
 
 
+def _aware(moment: datetime, tz: tzinfo) -> datetime:
+    """A model may leave the timezone out; it means hers."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=tz)
+
+
 def _service_result(call: dict) -> str | None:
     return ((call["reading"] or {}).get("service") or {}).get("result")
 
 
-def _count(calls: list[dict]) -> Tries:
+def _count(calls: list[dict], tz: tzinfo = UTC) -> Tries:
     """Finished calls that did not settle the matter. Whether they still count is for the rules."""
     tries = Tries(last_at=calls[-1]["at"] if calls else None)
     for call in calls:
@@ -383,7 +402,7 @@ def _count(calls: list[dict]) -> Tries:
         elif result == "call_later":
             tries.later += 1
             later = service.get("call_later_at")
-            tries.later_at = datetime.fromisoformat(later) if later else None
+            tries.later_at = _aware(datetime.fromisoformat(later), tz) if later else None
         elif result not in ("answer", "refused") and not (result == "offer" and priced):
             tries.unclear += 1
             tries.no_price = offer is not None and not priced
@@ -414,12 +433,13 @@ def _may_ring(
     So not_now without `until` means: our own call for her to that number is still going."""
     verdict = guard.may_contact(tx, person_id, number, purpose, errand_id)
     if verdict.status == "not_now" and verdict.until is None:
-        ours = tx.execute(
-            "select 1 from conversations where person_id = %s and other_number = %s and purpose <> 'inbound'"
-            " and state in ('queued', 'starting', 'active')",
+        row = tx.execute(
+            "select (select is_on from switches where name = 'pause_everything') as stopped,"
+            " exists (select 1 from conversations where person_id = %s and other_number = %s"
+            "   and purpose <> 'inbound' and state in ('queued', 'starting', 'active')) as ours",
             [person_id, number],
         ).fetchone()
-        if not ours:
+        if row["stopped"] or not row["ours"]:
             return verdict.model_copy(update={"until": now + BUSY_GAP})
     return verdict
 
@@ -440,7 +460,13 @@ def _last_missed_by_her(tx: Tx, person_id: int) -> datetime | None:
 
 
 def _add_verdicts(
-    tx: Tx, person: dict, errand: ErrandFacts, may_ring_her: Verdict, unprompted_left: int, now: datetime
+    tx: Tx,
+    person: dict,
+    errand: ErrandFacts,
+    phone_open: Verdict,
+    may_ring_her: Verdict,
+    unprompted_left: int,
+    now: datetime,
 ) -> None:
     her = may_ring_her
     if her.status == "yes":
@@ -453,6 +479,8 @@ def _add_verdicts(
         return
     number = tx.execute("select phone from contacts where id = %s", [errand.contact_id]).fetchone()["phone"]
     verdict = _may_ring(tx, person["id"], number, "ask_service", now, errand.id)
+    if verdict.status == "yes" and (phone_open.until or phone_open.status == "never"):
+        verdict = phone_open
     if errand.consent:  # the next call to them is the commit
         last = tx.execute(
             "select max(coalesce(ended_at, started_at, created_at)) as at from conversations"
@@ -467,18 +495,20 @@ def _add_verdicts(
 
 
 def _items(
-    tx: Tx, person_id: int
+    tx: Tx, person_id: int, now: datetime
 ) -> tuple[list[tuple[int, Item]], dict[int, ItemFacts], list[int], list[Untold]]:
     items, facts, bad, untold = [], {}, [], []
     for row in tx.execute(
         "select i.id, i.type, i.data, i.after_errand_id, r.channel, r.from_role, r.trust, r.conversation_id,"
-        " rings.tries, rings.running, tellings.tries as tell_tries, tellings.running as telling"
+        " rings.*, tellings.*"
         " from items i join requests r on r.id = i.request_id"
         f" cross join lateral (select count(*) filter (where {OVER} and c.heard is not true) as tries,"
-        f"   coalesce(bool_or({RUNNING}), false) as running"
+        "   max(coalesce(c.ended_at, c.started_at, c.created_at)) as last_at,"
+        f"   coalesce(bool_or(c.heard), false) as heard, coalesce(bool_or({RUNNING}), false) as running"
         "   from conversations c where c.item_id = i.id) rings"
-        f" cross join lateral (select count(*) filter (where {OVER} and not t.told) as tries,"
-        f"   coalesce(bool_or({RUNNING} and not t.told), false) as running"
+        f" cross join lateral (select count(*) filter (where {OVER} and not t.told) as tell_tries,"
+        f"   coalesce(bool_or(t.told), false) as told,"
+        f"   coalesce(bool_or({RUNNING} and not t.told), false) as telling"
         "   from topics t join conversations c on c.id = t.conversation_id where t.item_id = i.id) tellings"
         " where i.person_id = %s and i.status = 'open' order by i.id",
         [person_id],
@@ -495,6 +525,8 @@ def _items(
         if (part | {"change": item.change}).get(item.type, True) is None:
             bad.append(row["id"])
             continue
+        if item.reminder:
+            item.reminder.at = _aware(item.reminder.at, now.tzinfo)
         items.append((row["id"], item))
         facts[row["id"]] = ItemFacts(
             channel=row["channel"],
@@ -504,6 +536,8 @@ def _items(
             after_errand_id=row["after_errand_id"],
             found=row["data"].get("found"),
             tries=row["tries"],
+            last_at=row["last_at"],
+            heard=row["heard"],
             talking=row["running"],
         )
     return items, facts, bad, untold
