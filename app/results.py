@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
 from app import actions, clock, db, errand_types, guard, models, schedules, state
+from app.agent.wording import mentions, request_text
 from app.contracts import (
     ConversationResult,
     ErrandDraft,
@@ -67,7 +68,7 @@ def handle_result(conversation_id: int, result: ConversationResult) -> None:
 
 
 def handle_alert(inbox_id: int) -> None:
-    """A red alert raised by the voice agent while the call is still going on."""
+    """A red alert raised by the voice agent. Its call may still be going on, or be long finished and read."""
     with db.transaction() as tx:
         payload = tx.execute("select payload from inbox where id = %s", [inbox_id]).fetchone()["payload"]
         if payload is None:
@@ -75,21 +76,28 @@ def handle_alert(inbox_id: int) -> None:
         if payload["kind"] not in ("emergency", "fraud"):
             raise ValueError("an alert is an emergency or a fraud")
         conv = tx.execute(
-            "select * from conversations where ref::text = %s", [payload.get("ref") or None]
+            "select * from conversations where ref::text = %s or interaction_id = %s",
+            [payload.get("ref") or None, payload.get("interaction_id") or None],
         ).fetchone()
         if conv and conv["purpose"] == "tell_family":  # they repeat our own alert back to us
             return
-        number = conv["other_number"] if conv else payload.get("number") or ""
-        if conv:
-            person_id, with_her = conv["person_id"], conv["purpose"] in TO_HER
-        else:
-            person_id = _person_with_phone(tx, number)
-            with_her = person_id is not None
-            person_id = person_id or _whose_message(tx, number, None)
-        if person_id:
-            db.lock_person(tx, person_id)
-        since = clock.now() - LONGEST_CALL
-        _red_alert(tx, payload["kind"], person_id, number, since, conv, with_her=with_her)
+        if conv is None:  # a call to us has no row until it ends
+            number = payload.get("number") or ""
+            conv = {
+                "id": None,
+                "purpose": "inbound",
+                "person_id": _person_with_phone(tx, number),
+                "other_number": number,
+                "interaction_id": payload.get("interaction_id"),
+                "errand_id": None,
+                "contact_id": None,
+            }
+        her = _is_her(tx, conv)
+        if conv["person_id"] is None:
+            conv["person_id"] = _whose_message(tx, conv["other_number"], None)
+        if conv["person_id"]:
+            db.lock_person(tx, conv["person_id"])
+        _red_alert(tx, payload["kind"], conv, clock.now() - LONGEST_CALL, her)
     schedules.scan_soon()
 
 
@@ -341,16 +349,15 @@ def _safety(tx: Tx, conv: dict, reading: Reading, her: bool) -> None:
     }
     ended = conv["ended_at"] or clock.now()
     since = (conv["started_at"] or ended - LONGEST_CALL) - timedelta(minutes=1)
-    number = conv["other_number"]
     if safety.emergency:
-        _red_alert(tx, "emergency", conv["person_id"], number, since, conv, with_her=her, evidence=evidence)
+        _red_alert(tx, "emergency", conv, since, her, evidence)
     if safety.fraud == "no":
         return
     if safety.fraud == "yes" and not her:
-        _red_alert(tx, "fraud", conv["person_id"], number, since, conv, evidence=evidence)
+        _red_alert(tx, "fraud", conv, since, her, evidence)
         try:
             direction = "in" if purpose == "inbound" else "out"
-            guard.block_number(tx, number, direction, "fraud on a call")
+            guard.block_number(tx, conv["other_number"], direction, "fraud on a call")
         except BadNumber:  # a hidden number cannot be blocked
             pass
         return
@@ -371,46 +378,60 @@ def _safety(tx: Tx, conv: dict, reading: Reading, her: bool) -> None:
 
 
 def _red_alert(
-    tx: Tx,
-    kind: str,
-    person_id: int | None,
-    number: str,
-    since: datetime,
-    conv: dict | None,
-    *,
-    with_her: bool = False,
-    evidence: dict | None = None,
+    tx: Tx, kind: str, conv: dict, since: datetime, her: bool, evidence: dict | None = None
 ) -> None:
-    """Once per call and kind, whether it was raised during the call or read afterwards.
-    An inbound call has no row until it ends, so then the number and the time say which call it was."""
-    if kind == "emergency" and with_her:
-        actions.pause(tx, person_id, clock.now() + EMERGENCY_PAUSE)
-    number = _tidy_number(number)
+    """Once per call and kind, whether it was raised during the call or read afterwards, in any order.
+    A call to us has no row until it ends, so the provider's id says which call it was, or else the number
+    and the time. conv["id"] is None while it has no row."""
+    person_id, inbound = conv["person_id"], conv["purpose"] == "inbound"
+    number = _tidy_number(conv["other_number"])
+    call = {
+        "kind": kind,
+        "person": person_id,
+        "id": conv["id"],
+        "interaction": conv["interaction_id"],
+        "inbound": inbound,
+        "number": number,
+        "since": since,
+    }
     if tx.execute(
-        "select 1 from events where kind = %s and level = 'red' and person_id is not distinct from %s::bigint"
-        " and (conversation_id = %s::bigint"
-        "      or (conversation_id is null and evidence->>'number' = %s and created_at >= %s))",
-        [kind, person_id, conv and conv["id"], number, since],
+        "select 1 from events where kind = %(kind)s and level = 'red'"
+        " and person_id is not distinct from %(person)s::bigint and (conversation_id = %(id)s::bigint"
+        " or evidence->>'interaction_id' = %(interaction)s::text"
+        " or (%(inbound)s and (evidence->>'inbound')::boolean and evidence->>'number' = %(number)s"
+        "   and created_at >= %(since)s"
+        "   and (evidence->>'interaction_id' is null or %(interaction)s::text is null)))",
+        call,
     ).fetchone():
         return
+    if kind == "emergency" and her:
+        actions.pause(tx, person_id, clock.now() + EMERGENCY_PAUSE)
     if kind == "emergency":
-        text = "She may need help." if with_her else "A caller said that she may need help."
+        text = "She may need help." if her else "A caller said that she may need help."
         text = f"{text} Please ring her now." if person_id else "An unknown caller spoke of an emergency."
-    elif conv and conv["contact_id"]:
+    elif conv["contact_id"]:
         text = f"We stopped a suspicious call with {_contact_name(tx, conv)}."
     else:
         text = "We stopped a suspicious caller."
+    in_contacts = tx.execute(
+        "select 1 from contacts where person_id = %s and phone = %s", [person_id, number]
+    ).fetchone()
+    about = {
+        "number": number,
+        "interaction_id": conv["interaction_id"],
+        "inbound": inbound,
+        "stranger": inbound and not her,  # the scan rings family less for these
+        "known_number": in_contacts is not None,
+    }
     actions.record_event(
         tx,
         person_id,
         kind,
         text,
         level="red",
-        errand_id=conv and conv["errand_id"],
-        conversation_id=conv and conv["id"],
-        evidence=(evidence or {})
-        | {"stranger": not with_her and (conv is None or conv["purpose"] == "inbound")}
-        | ({} if conv else {"number": number}),
+        errand_id=conv["errand_id"],
+        conversation_id=conv["id"],
+        evidence=(evidence or {}) | about,
     )
 
 
@@ -517,6 +538,8 @@ def _commit_said(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) 
         status = "unknown" if before else "superseded"
     if not _settle(tx, conv, status, reading):
         return
+    if status != "unknown":
+        _correct(tx, conv, status)
     if status == "superseded":
         _add_offer(tx, conv, reply.new_offer)
     if status in ("confirmed", "refused") and reply.answer:
@@ -533,6 +556,47 @@ def _settle(tx: Tx, conv: dict, status: str, reading: Reading | None = None) -> 
             [status, Jsonb(evidence.model_dump()) if evidence else None, clock.now(), conv["commitment_id"]],
         ).rowcount
         == 1
+    )
+
+
+def _correct(tx: Tx, conv: dict, status: str) -> None:
+    """The outcome was already saved without knowing this, and she may have been told so. Clearing it lets
+    the agent work it out and tell her again; left alone, she might order a second time."""
+    errand = tx.execute(
+        "select e.id, e.details, c.name as contact, exists (select 1 from errands o where o.id <> e.id"
+        "   and o.person_id = e.person_id and o.contact_id = e.contact_id and o.status = 'open') as busy"
+        " from errands e left join contacts c on c.id = e.contact_id"
+        " where e.id = %s and e.outcome is not null",
+        [conv["errand_id"]],
+    ).fetchone()
+    if errand is None:
+        return
+    # what an earlier call told her, or is telling her at this moment, was the old outcome
+    tx.execute("delete from topics where errand_id = %s", [errand["id"]])
+    # only one errand may be open per contact: if she has started another, this one keeps just the name
+    name = {"contact_name": errand["contact"]} if errand["busy"] else {}
+    tx.execute(
+        "update errands set status = 'open', outcome = null, closed_at = null, details = details || %s,"
+        " contact_id = case when %s then null else contact_id end where id = %s",
+        [Jsonb(name), errand["busy"], errand["id"]],
+    )
+    result = {
+        "confirmed": "it did go through",
+        "refused": "they refused, so nothing was ordered, booked or sent",
+        "not_placed": "nobody answered, so nothing was ordered, booked or sent",
+        "superseded": "the terms had changed, so nothing was ordered, booked or sent",
+    }[status]
+    text = f"Now we know how our call to {_contact_name(tx, conv)} ended: {result}."
+    if errand["busy"]:
+        text += " Another errand with them is open. Please check that it is still wanted."
+    actions.record_event(
+        tx,
+        conv["person_id"],
+        "corrected",
+        text,
+        level="amber" if errand["busy"] else "info",
+        errand_id=errand["id"],
+        conversation_id=conv["id"],
     )
 
 
@@ -761,8 +825,71 @@ def _not_connected(tx: Tx, conv: dict) -> None:
     ).fetchall()
     if any(call["state"] == "lost" or call["result"] == "connected" for call in calls):
         _settle(tx, conv, "unknown")
-    elif len(calls) >= COMMIT_TRIES:
-        _settle(tx, conv, "not_placed")
+        return
+    before = tx.execute("select status from commitments where id = %s", [conv["commitment_id"]]).fetchone()[
+        "status"
+    ]
+    if before == "placing" and _she_thought_again(tx, conv):
+        return
+    if before == "unknown" or len(calls) >= COMMIT_TRIES:
+        if _settle(tx, conv, "not_placed"):
+            _correct(tx, conv, "not_placed")
+
+
+def _she_thought_again(tx: Tx, conv: dict) -> bool:
+    """She asked to cancel or change it while the order call was ringing, when it could not be stopped. Now
+    it is certain that nothing was placed, so do as she asked: her old yes must not be used for a retry."""
+    person_id, errand_id = conv["person_id"], conv["errand_id"]
+    errand = tx.execute(
+        "select e.kind, s.created_at as said_yes_at from errands e join commitments m on m.errand_id = e.id"
+        " join consents s on s.id = m.consent_id where m.id = %s and e.status = 'open' and e.outcome is null",
+        [conv["commitment_id"]],
+    ).fetchone()
+    if errand is None:
+        return False
+    asked = tx.execute(
+        "select i.id, i.data->'change' as change from items i join requests r on r.id = i.request_id"
+        " left join conversations c on c.id = r.conversation_id"
+        " where i.person_id = %s and i.type = 'change' and r.understood_at >= %s"
+        " and coalesce(c.reading->'safety'->>'fraud', 'no') = 'no'"  # see _she_asked
+        " and ((i.data->'change'->>'errand_id')::bigint = %s"
+        "   or (i.data->'change'->>'errand_id' is null and i.data->'change'->>'action' = 'cancel'))"
+        " order by i.id",
+        [person_id, errand["said_yes_at"], errand_id],
+    ).fetchall()
+    updates = [row for row in asked if row["change"]["action"] == "update"]
+    cancelled = any(row["change"]["action"] == "cancel" for row in asked) or (
+        not updates
+        and tx.execute(  # or somebody pressed cancel on the page
+            "select 1 from events where errand_id = %s and kind = 'cancel_after_commit' and created_at >= %s",
+            [errand_id, errand["said_yes_at"]],
+        ).fetchone()
+    )
+    if cancelled:
+        actions.cancel_errand(tx, person_id, errand_id)
+        kind, text = "cancelled", "it is cancelled, as she asked"
+    elif updates:
+        _start_again(tx, person_id, errand_id, errand["kind"], updates)
+        kind, text = "changed", "it starts again with her change"
+    else:
+        return False
+    text = f"{_contact_name(tx, conv)} did not answer, so nothing was ordered, booked or sent, and {text}."
+    actions.record_event(tx, person_id, kind, text, errand_id=errand_id, conversation_id=conv["id"])
+    return True
+
+
+def _start_again(tx: Tx, person_id: int, errand_id: int, kind_name: str, updates: list[dict]) -> None:
+    kind = errand_types.load().get(kind_name)
+    fields = {field.name for field in kind.fields} if kind else set()
+    details = {k: v for row in updates for k, v in row["change"]["details"].items() if k in fields and v}
+    new_id = actions.restart_errand(tx, person_id, errand_id, details, updates[-1]["id"])
+    if (
+        kind
+        and "message" in kind.commits
+        and mentions(request_text(kind, details), state.private_values(tx, person_id))
+    ):  # as the agent does for any change: personal words need her yes before anyone hears them
+        tx.execute("update errands set has_personal = true, yes_first = true where id = %s", [new_id])
+    tx.execute("update items set status = 'handled' where id = any(%s)", [[row["id"] for row in updates]])
 
 
 # ---- did our own side say something private? ---------------------------------------
