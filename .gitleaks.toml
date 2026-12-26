@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "sarvam-key"
+description = "Sarvam API key"
+regex = '''\b[a-z]{2}_[a-z0-9]{6,12}_(?:[a-z0-9]{4,12}_)?[A-Za-z0-9]{18,}\b'''
+entropy = 3.5
