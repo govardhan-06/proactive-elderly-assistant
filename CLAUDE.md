@@ -18,7 +18,13 @@ uv run scripts/check_brain.py [path to .env]   # one real model call, no phone c
 docker compose down                            # add -v to also empty the database
 ```
 The schema is loaded only into an empty database: after a change to `app/schema.sql`, run `docker compose down -v`.
-Tests make their own database per checkout, so several worktrees can share one Postgres.
+
+## Several worktrees at once
+They share one Postgres and Redis (the ports are fixed). Tests make their own database per checkout.
+- If `docker ps` shows `elder-assistant-postgres-1` running, just run the tests. Do not start it again.
+- Never run `docker compose down`, or `up` for the whole stack, while another worktree is using it.
+- A `docker-compose.yml` from before the `schema` service, or one with other Postgres settings, still replaces the
+  shared container on `up`.
 
 ## Rules in the code
 - Time: `clock.now()`, never `datetime.now()`. SQL `now()` is for audit columns only.

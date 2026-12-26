@@ -122,11 +122,19 @@ class Make:
             "person_id"
         ]
         ids = {"errand_id": errand_id, "contact_id": contact_id}
-        offer = self.row("offers", **ids, kind="order", what="x", amount_paise=48000)
+        offer = self.row("offers", person_id=person, **ids, kind="order", what="x", amount_paise=48000)
         asked = self.conversation(
             person, "ask_elder", errand_id=errand_id, offer_id=offer, state="ended", result="connected"
         )
-        consent = self.row("consents", **ids, offer_id=offer, conversation_id=asked, evidence={}, scores={})
+        consent = self.row(
+            "consents",
+            **ids,
+            offer_id=offer,
+            conversation_id=asked,
+            evidence={},
+            scores={},
+            created_at=clock.now(),
+        )
         return self.row("commitments", **ids, consent_id=consent, offer_id=offer, status=status)
 
     def commit_call(self, commitment_id: int, **columns) -> int:

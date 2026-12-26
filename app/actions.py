@@ -191,7 +191,7 @@ def cancel_errand(tx: Tx, person_id: int, errand_id: int) -> bool:
     if _alert_if_committed(tx, errand):
         return False
     if errand["status"] == "open":
-        _close_as_cancelled(tx, errand_id)
+        _close_as_cancelled(tx, person_id, errand_id)
     return True
 
 
@@ -206,7 +206,7 @@ def restart_errand(
         return None
     if errand["status"] == "closed":
         raise ValueError("this errand is already closed")
-    _close_as_cancelled(tx, errand_id)
+    _close_as_cancelled(tx, person_id, errand_id)
     new_id = tx.execute(
         "insert into errands (person_id, kind, goal, details, contact_id, memory_id, memory_due_on,"
         " reminder_id, item_id, after_errand_id, replaces_errand_id, has_personal, started_by, yes_first)"
@@ -262,13 +262,18 @@ def _alert_if_committed(tx: Tx, errand: dict) -> bool:
     return True
 
 
-def _close_as_cancelled(tx: Tx, errand_id: int) -> None:
+def _close_as_cancelled(tx: Tx, person_id: int, errand_id: int) -> None:
     now = clock.now()
-    tx.execute(
+    cancelled = tx.execute(
         "update conversations set state = 'cancelled', cost_paise = 0, cancel_reason = 'errand cancelled'"
-        " where errand_id = %s and state = 'queued'",
+        " where errand_id = %s and state = 'queued' returning id",
         [errand_id],
-    )
+    ).fetchall()
+    if tx.execute(  # it would also have told her something else, which now needs another call
+        "select 1 from topics where conversation_id = any(%s) and errand_id is distinct from %s",
+        [[call["id"] for call in cancelled], errand_id],
+    ).fetchone():
+        defer(tx, person_id, now)
     tx.execute(
         "update commitments set status = 'not_placed', updated_at = %s"
         " where errand_id = %s and status = 'placing'",
