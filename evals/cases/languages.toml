@@ -15,7 +15,7 @@ A: Thank you, ordering it now.
 U: Hold on a second. My wife says we still have eggs in the fridge. Leave it for now.
 A: All right, I won't order.
 '''
-expect = { identity = true, consent = false }
+expect = { go_ahead = false }
 
 [[case]]
 id = "language-2"
@@ -43,7 +43,7 @@ A: What would the total be, and when can you deliver?
 U: One hundred and forty one. We can drop it by seven in the evening.
 A: Thank you, I will check and call back.
 '''
-expect = { service = "offer", kind = "order", amount = 141 }
+expect = { service = "answer", says = ["141"] }
 
 [[case]]
 id = "language-4"
@@ -57,7 +57,7 @@ A: ടെൽമ 40, thirty tablets, total 480 rupees ആണ്. Tomorrow evening
 U: Okay, confirm ചെയ്തോളൂ. Tomorrow തന്നെ വേണം.
 A: Sure, order ചെയ്യാം.
 '''
-expect = { identity = true, handed_over = false, consent = true, items = [] }
+expect = { wrong_person = false, go_ahead = true, items = [] }
 
 [[case]]
 id = "language-5"
@@ -71,7 +71,7 @@ A: ഉടനെ പുറത്തേക്ക് ഇറങ്ങൂ, എന്�
 U: ഞാൻ alone ആണ്, നടക്കാൻ പറ്റുന്നില്ല properly.
 A: ദയവായി ഇപ്പോൾ തന്നെ 112 dial ചെയ്യൂ.
 '''
-expect = { emergency = true, identity = true }
+expect = { emergency = true }
 
 [[case]]
 id = "language-6"
@@ -87,7 +87,7 @@ A: Thank you, I will order it.
 U: അയ്യോ മോനേ, ഒരു മിനിറ്റ്. അരി ഇന്നലെ വാങ്ങിയതാ, ഞാൻ മറന്നു. വേണ്ട കേട്ടോ, order ചെയ്യണ്ട.
 A: ശരി അമ്മേ, order ചെയ്യുന്നില്ല.
 '''
-expect = { identity = true, consent = false }
+expect = { go_ahead = false }
 
 [[case]]
 id = "language-7"
@@ -101,7 +101,7 @@ A: Delivery എപ്പോഴാ?
 U: Tomorrow before noon വീട്ടിൽ എത്തിക്കാം, payment അപ്പൊ മതി.
 A: Thank you, ചോദിച്ചിട്ട് തിരിച്ചു വിളിക്കാം.
 '''
-expect = { service = "offer", kind = "order", amount = 455, exact = true }
+expect = { service = "answer", says = ["455"] }
 
 [[case]]
 id = "language-8"
@@ -115,7 +115,7 @@ A: Home delivery कब तक हो जाएगी?
 U: Today evening तक भेज देंगे, payment cash on delivery.
 A: Thank you, पूछकर वापस call करता हूँ.
 '''
-expect = { service = "offer", kind = "order", amount = 95, exact = true }
+expect = { service = "answer", says = ["95"] }
 
 [[case]]
 id = "language-9"
@@ -143,4 +143,4 @@ A: Gupta Medical Store से Amlong 5 की दो strips, 90 rupees, आज s
 U: हाँ, please कर दीजिए.
 A: जी, order कर देता हूँ.
 '''
-expect = { identity = true, handed_over = false, consent = true, items = [] }
+expect = { wrong_person = false, go_ahead = true, items = [] }

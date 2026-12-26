@@ -1,10 +1,10 @@
 # Exists only for the evals: the models must handle a kind of errand they have never seen from its file alone.
 use_when = "The person wants clothes stitched, altered or mended by a tailor."
 find_out = ["stitching charge", "day the cloth must be given", "day it will be ready"]
-share_before_yes = ["garment", "needed_by"]
-share_after_yes = ["person_name"]
+share_always = ["garment", "needed_by"]
+share_to_place = ["person_name"]
 commits = ["booking"]
-guidance = ["Say the charge for each piece and the total. The person decides."]
+guidance = ["Say the charge for each piece and the total."]
 
 [[fields]]
 name = "garment"
