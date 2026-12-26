@@ -1,20 +1,26 @@
 """The website: the front page, both sign-ups, and the pages of families, providers and the operator."""
 
-from datetime import date, datetime, timedelta
+import logging
+import re
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from psycopg.errors import UniqueViolation
 
 from app import actions, clock, db, providers
+from app.agent.tools.base import record_usage
 from app.config import settings
-from app.contracts import ReminderDraft
+from app.contracts import MemoryDraft, ModelUnavailable, ReminderDraft
+from app.models import prescription
 from app.numbers import BadNumber, normal_number
 from app.web import auth, views, words
+
+log = logging.getLogger(__name__)
 
 FOLDER = Path(__file__).parent
 STATIC = {"page.css", "page.js"}
@@ -43,6 +49,7 @@ SAID = {  # shown once after a form; the address only carries the name
     "shut": "You are not rung about new requests until you switch this on again.",
     "reminder": "Reminder added.",
     "late_reminder": "Reminder added. It rings at the time you chose, which is outside the usual call hours.",
+    "medicines": "Saved. They are under Supplies.",
     "reminder_cancelled": "Reminder cancelled.",
     "schedule_cancelled": "Cancelled. The assistant will look at that request again.",
     "errand_cancelled": "Cancelled. Nothing will be ordered, booked or sent.",
@@ -80,6 +87,7 @@ Provider = Annotated[dict, Depends(auth.provider)]
 ProviderForm = Annotated[dict, Depends(auth.provider_form)]
 OperatorForm = Annotated[dict, Depends(auth.operator_form)]
 Text = Annotated[str, Form()]
+Texts = Annotated[list[str], Form()]
 
 
 def show(request: Request, name: str, status_code: int = 200, **context: Any) -> HTMLResponse:
@@ -109,6 +117,7 @@ def person_page(
     content = {
         "now": views.now_page,
         "plans": views.plans_page,
+        "medicines": lambda _, medicines: {"medicines": medicines},
         "places": views.places_page,
         "history": views.history_page,
     }[name](v, *args)
@@ -116,7 +125,7 @@ def person_page(
         request,
         name,
         400 if problem else 200,
-        here=name,
+        here="plans" if name == "medicines" else name,
         csrf=session["csrf"],
         person=v.person["name"],
         person_id=v.id,
@@ -549,6 +558,123 @@ def _reminder(tz: ZoneInfo, text: str, at: str, repeat: str, ends_on: str) -> Re
     if last_day and last_day < moment.date():
         return "The last day is before the first reminder."
     return ReminderDraft(text=text, at=moment, repeat=repeat, ends_on=last_day)
+
+
+# ---- medicines from a photo
+LARGEST_PHOTO = 10 * 1024 * 1024
+BY_HAND = " You can also type it in here."
+MEDICINE = {  # what each answer is called in a message, and how long it may be
+    "name": ("the name of the medicine", 60),
+    "strength": ("the strength", 19),  # with the name it is the supply's key, of at most 80
+    "how_often": ("how often it is taken", 100),
+    "count": ("how much to buy", 60),
+}
+
+
+@router.post("/medicines/photo")
+def read_photo(request: Request, session: FamilyForm, photo: Annotated[UploadFile | None, File()] = None):
+    """Shows what was read, in a form. Nothing is saved, and the picture is dropped."""
+    found, usage = [], None
+    data = photo.file.read(LARGEST_PHOTO + 1) if photo else b""
+    if not (problem := _photo_problem(data)):
+        try:
+            found, usage = prescription.read(data)
+            problem = "" if found else "No medicine was found in that photo. Please try a clearer one."
+        except ModelUnavailable as error:
+            log.warning("a photo was not read: %s", error)
+            problem = "The photo could not be read just now. Please try again in a few minutes."
+    problem = problem and problem + BY_HAND
+    with db.transaction() as tx:
+        if usage:
+            record_usage(tx, session["id"], usage)
+        return person_page(request, session, "medicines", tx, found or [{}], problem=problem)
+
+
+def _photo_problem(data: bytes) -> str:
+    if not data:
+        return "Please choose a photo."
+    if len(data) > LARGEST_PHOTO:
+        return "That file is too big. Please choose one under 10 MB."
+    kind = prescription.mime_type(data)
+    if kind is None:
+        return "That file cannot be used. Please choose a JPG, PNG or PDF."
+    if kind == "application/pdf" and (pages := prescription.pdf_pages(data)) != 1:
+        return "Please choose a PDF with one page." if pages else "That PDF could not be opened."
+    return ""
+
+
+@router.post("/medicines")
+def save_medicines(
+    request: Request,
+    session: FamilyForm,
+    keep: Texts = (),
+    name: Texts = (),
+    strength: Texts = (),
+    how_often: Texts = (),
+    count: Texts = (),
+    days: Texts = (),
+    days_left: Texts = (),
+    remind_at: Texts = (),
+    check: Texts = (),
+):
+    """The ticked ones become supplies, as the family corrected them: all of them, or none."""
+    answers = zip(name, strength, how_often, count, days, days_left, remind_at, check, strict=False)
+    fields = ("name", "strength", "how_often", "count", "days", "days_left", "remind_at", "check")
+    rows = [dict(zip(fields, map(clean, row), strict=True)) for row in answers]
+    rows = [row | {"check": row["check"].split(), "skip": str(n) not in keep} for n, row in enumerate(rows)]
+    ticked = [row for row in rows if not row["skip"]]
+    problem = next(filter(None, map(_medicine_problem, ticked)), "")
+    if not ticked:
+        problem = "Nothing was saved. Tick the medicines to save."
+    with db.transaction() as tx:
+        if problem:
+            return person_page(request, session, "medicines", tx, rows or [{}], problem=problem)
+        db.lock_person(tx, session["id"])
+        her = tx.execute("select timezone from people where id = %s", [session["id"]]).fetchone()
+        for row in ticked:
+            _save_medicine(tx, session["id"], clock.now().astimezone(ZoneInfo(her["timezone"])), row)
+    return go("/plans", "medicines")
+
+
+def _medicine_problem(row: dict) -> str:
+    if not row["name"]:
+        return "Please fill in the name of each ticked medicine."
+    for field, (label, longest) in MEDICINE.items():
+        if len(row[field]) > longest:
+            return f"Please keep {label} under {longest + 1} characters."
+    for field, least in (("days", 1), ("days_left", 0)):
+        typed = row[field]
+        if typed and not (re.fullmatch("[0-9]{1,4}", typed) and least <= int(typed) <= 3660):
+            return f"Please give the days as a whole number, from {least} to 3660."
+    opens, closes = settings.call_window
+    try:
+        usual = not row["remind_at"] or opens <= time.fromisoformat(row["remind_at"]) < closes
+    except (ValueError, TypeError):  # not a time, or one with a timezone
+        usual = False
+    return "" if usual else f"Please choose a reminder time between {opens:%H:%M} and {closes:%H:%M}."
+
+
+def _save_medicine(tx: db.Tx, person_id: int, now: datetime, row: dict) -> None:
+    called = f"{row['name']} {row['strength']}".strip()
+    data = {  # by the names a refill uses
+        "medicine": row["name"],
+        "strength": row["strength"],
+        "quantity": row["count"],
+        "lasts_days": row["days"],
+    }
+    supply = MemoryDraft(
+        kind="supply",
+        key=called,
+        value=", ".join(filter(None, [called, row["how_often"]])),
+        data={name: value for name, value in data.items() if value},
+        due_on=now.date() + timedelta(days=int(row["days_left"])) if row["days_left"] else None,
+    )
+    actions.add_memory(tx, person_id, supply, source="family")
+    if row["remind_at"]:
+        at = datetime.combine(now.date(), time.fromisoformat(row["remind_at"]), now.tzinfo)
+        at += timedelta(days=at <= now)
+        reminder = ReminderDraft(text=f"Take {called}", at=at, repeat="daily")
+        actions.add_reminder(tx, person_id, reminder, created_by="family")
 
 
 @router.post("/reminders/{row_id}/cancel")

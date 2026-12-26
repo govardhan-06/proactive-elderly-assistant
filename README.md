@@ -2,7 +2,7 @@
 
 An AI assistant that an elderly person uses by phone, in their own language. There is no app to learn. They ring and say what they need. It rings shops, clinics and workers for them, gets their yes, places the order or booking, and rings back.
 
-It also thinks ahead: when tablets are about to run out, it brings that up by itself. The family has a web page that shows what was said, decided and done.
+It also thinks ahead: when tablets are about to run out, it brings that up by itself. The family has a web page that shows what was said, decided and done. There they can also add medicines from a photo of a prescription.
 
 A usual order takes one call to the shop and one call back: the person can say "up to Rs 500, just order it" while asking.
 

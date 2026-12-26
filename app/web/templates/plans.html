@@ -25,8 +25,11 @@
 {% for s in supplies %}
 <li><div><b>{{ s.key | hide_numbers }}</b><p class="soft">{{ s.value | hide_numbers }}</p></div><span>{{ "Due " ~ s.due if s.due else "No due date" }}</span></li>
 {% endfor %}
-</ul>{% else %}<p class="soft">None yet. Tell the assistant on the Now page, for example which medicine and when it runs out.</p>{% endif %}
+</ul>{% else %}<p class="soft">None yet. Tell the assistant on the Now page, for example which medicine and when it runs out, or add a photo here.</p>{% endif %}
 </div>
+
+<h2>Add medicines from a photo</h2>
+{% include "photo.html" %}
 
 <h2>Add a reminder</h2>
 <form class="fields" method="post" action="/reminders"{% if problem %} aria-describedby="problem"{% endif %}>

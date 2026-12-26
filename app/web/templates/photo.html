@@ -1,0 +1,6 @@
+<form class="fields" method="post" action="/medicines/photo" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label for="photo">Photo or PDF of a prescription or a medicine strip<input id="photo" name="photo" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="photo-note"></label>
+<p class="soft" id="photo-note">One page, under 10 MB. Sarvam AI reads it, which can take a minute. We do not keep the photo. You check everything before it is saved.</p>
+<button>Read the photo</button>
+</form>
