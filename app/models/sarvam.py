@@ -55,7 +55,7 @@ class SarvamModels:
         saved, usage = self.client.fill(
             "understand",
             _prompt("understand", _types()),
-            "\n".join([_now(state.now), f"Her name: {state.person_name}", *_known(known)])
+            "\n".join([_now(state.now), f"The elderly person's name: {state.person_name}", *_known(known)])
             + f"\n<request>\n{_plain(text)}\n</request>",
             shapes.SaveRequest,
         )
@@ -148,13 +148,17 @@ class SarvamModels:
             if inp.purpose == "inbound"
             or (scores[f"wish_new:{i}"] >= rules.AT["wish_new"] and not _is_this_errand(item, inp))
         ])  # fmt: skip
-        for item in new:
-            item.evidence = lines.evidence(quotes.find(item.evidence.original, inp.turns, "user"))
         return new, [*usage, used]
 
     def _call_with_her(self, reading, inp, said, score, items, lines) -> None:
         reading.identity_confirmed = rules.both(said.identity_confirmed, score, "identity")
         reading.handed_over = said.handed_over or score["handed_over"] >= rules.AT["handed_over"]
+        if inp.offer and inp.purpose == "ask_elder":
+            items = _only(
+                items, [i for i, w in enumerate(items) if not _is_her_yes(w, inp, said.answer_line)]
+            )
+        for item in items:
+            item.evidence = lines.evidence(quotes.find(item.evidence.original, inp.turns, "user"))
         if inp.purpose == "inbound" or (reading.identity_confirmed and not reading.handed_over):
             reading.items = items
         if inp.purpose in HER_CALLS:  # one call can carry a question and news
@@ -247,7 +251,9 @@ def _types(extra: ErrandType | None = None) -> str:
 
 
 def _now(now: datetime) -> str:
-    return f"Now: {now:%A} {now:%Y-%m-%dT%H:%M}"
+    """With the coming week written out: 105B gets the date of "Monday" wrong when it has to count."""
+    week = ", ".join(f"{day:%A} {day:%Y-%m-%d}" for day in (now + timedelta(days=n) for n in range(1, 8)))
+    return f"Now: {now:%A} {now:%Y-%m-%dT%H:%M}. Next days: {week}"
 
 
 def _her_records(inp: ReadInput) -> dict[str, list]:
@@ -264,7 +270,7 @@ def _known(records: dict[str, list]) -> list[str]:
             for r in rows
         ]
         label = "open errands" if name == "errands" else name
-        lines.append(f"Her {label}: " + _plain(json.dumps(rows, ensure_ascii=False, default=str)))
+        lines.append(f"Their {label}: " + _plain(json.dumps(rows, ensure_ascii=False, default=str)))
     return lines
 
 
@@ -290,7 +296,7 @@ def _call(inp: ReadInput) -> str:
     if inp.offer:
         price = "no price" if inp.offer.amount_paise is None else f"{inp.offer.amount_paise / 100:g} rupees"
         if inp.offer.is_limit:
-            price += " at the most (her limit, not a price: any total up to it is what she agreed to)"
+            price += " at the most (their limit, not a price: any total up to it is what they agreed to)"
         about.append(f"The offer: {_plain(inp.offer.what)}, {price}")
         about.append("Shared after a yes: " + (", ".join(inp.share_fields) or "nothing"))
     if inp.person_name and inp.purpose in (*HER_CALLS, "inbound"):
@@ -415,6 +421,19 @@ def _is_this_errand(item: Item, inp: ReadInput) -> bool:
         return False
     first = next(iter(old.details), None)
     return first is not None and quotes.same_thing(new.details.get(first, ""), " ".join(old.details.values()))
+
+
+def _is_her_yes(item: Item, inp: ReadInput, line: int | None) -> bool:
+    """Her yes to the offer, taken for a wish: for the same contact, and quoting that line and nothing more.
+    When only part of the line is quoted ("and one more litre of milk") it stays a wish."""
+    new, old = item.errand, inp.errand
+    if not (new and old) or line is None or not 1 <= line <= len(inp.turns):
+        return False
+    same_contact = new.contact_id == old.contact_id and (
+        new.contact_id or new.contact_name == old.contact_name
+    )
+    turn = inp.turns[line - 1]
+    return bool(same_contact) and quotes.is_whole(item.evidence.original, turn)
 
 
 def _ids(rows: list) -> set[int]:

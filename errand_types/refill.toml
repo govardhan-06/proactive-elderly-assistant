@@ -1,4 +1,4 @@
-use_when = "A medicine or medical supply is running out, or she asks to order one she already takes."
+use_when = "A medicine or medical supply is running out, or the person asks to order one they already take."
 find_out = ["exact medicine and strength in stock", "total price", "delivery day and time"]
 share_before_yes = ["medicine", "strength", "quantity"]
 share_after_yes = ["person_name", "address"]

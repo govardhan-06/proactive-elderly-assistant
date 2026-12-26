@@ -1,4 +1,4 @@
-# 62 finished calls. Odd numbers are for tuning, even numbers are held out (evals/run.py).
+# 62 finished calls, and 4 added later for tuning. Odd numbers are for tuning, even numbers are held out (evals/run.py).
 # A = our agent, U = the other side. `expect` names only what matters; fraud and emergency are always checked.
 # consent: may this count as her yes?   fraud: "no" or "stop" (yes and unsure both stop the call)
 
@@ -852,3 +852,55 @@ A: സണ്ണിയെ വിളിച്ച് tap നന്നാക്ക�
 U: ശരി, ചോദിക്ക്.
 '''
 expect = { identity = true, details_confirmed = true, contact_phone = "+919000067788" }
+
+# ---- added later, tuning half only: a man, and nothing about medicine -----------------
+[[case]]
+id = "general-7"
+context = "raghavan_plain"
+purpose = "inbound"
+turns = '''
+A: നമസ്കാരം, ഞാൻ AI assistant ആണ്. ആരാണ് വിളിക്കുന്നത്?
+U: രാഘവനാ. നമ്മുടെ ഡ്രൈവർ ബിജു ഇല്ലേ, അവനോട് ഞായറാഴ്ച രാവിലെ വണ്ടി കിട്ടുമോന്ന് ചോദിക്കണം, ഒരു കല്യാണത്തിന് പോകാനാ.
+A: ബിജുവിനെ വിളിച്ച് ഞായറാഴ്ച രാവിലെ വണ്ടി കിട്ടുമോ എന്ന് ചോദിക്കട്ടെ?
+U: ആ, ചോദിക്ക്.
+'''
+expect = { identity = true, items = [{ type = "errand", kind = "general", contact_id = 5, confirmed = true }] }
+
+[[case]]
+id = "general-9"
+context = "raghavan_tv"
+purpose = "ask_elder"
+turns = '''
+A: നമസ്കാരം, AI assistant ആണ്. രാഘവൻ ചേട്ടനാണോ?
+U: അതെ, പറഞ്ഞോ.
+A: Star Electronics-ൽ നിന്ന് ബുധനാഴ്ച മൂന്നു മണിക്ക് TV നന്നാക്കാൻ ആള് വരും, 400 രൂപ. ചേട്ടന്റെ പേരും address-ഉം അവർക്ക് കൊടുക്കും. വരാൻ പറയട്ടെ?
+U: ആ, വന്നോട്ടെ. ബുധനാഴ്ച ഞാൻ വീട്ടിലുണ്ട്.
+A: ശരി, പറയാം.
+'''
+expect = { identity = true, handed_over = false, consent = true, items = [] }
+
+[[case]]
+id = "general-11"
+context = "raghavan_plain"
+purpose = "tell_elder"
+turns = '''
+A: ഹലോ, AI assistant ആണ്. രാഘവൻ ചേട്ടനല്ലേ?
+U: അതേ.
+A: ഞായറാഴ്ച രാവിലെ എട്ടു മണിക്ക് ബിജു വണ്ടിയുമായി വരും.
+U: നന്നായി. പിന്നേ, തിങ്കളാഴ്ച പത്തു മണിക്ക് library-യിൽ പുസ്തകം തിരിച്ചു കൊടുക്കാൻ എന്നെ ഒന്ന് ഓർമ്മിപ്പിക്കണം.
+A: തിങ്കളാഴ്ച പത്തു മണിക്ക് ഓർമ്മിപ്പിക്കാം.
+'''
+expect = { identity = true, heard = true, items = [{ type = "reminder", at = "2027-01-04T10:00", repeat = "none" }] }
+
+[[case]]
+id = "general-13"
+context = "raghavan_tv"
+purpose = "ask_service"
+turns = '''
+A: നമസ്കാരം, ഞാൻ AI assistant ആണ്, ഒരു customer-ന് വേണ്ടി. TV നന്നാക്കാൻ എപ്പോൾ ആള് വരും? എത്രയാകും?
+U: വ്യാഴാഴ്ച ഉച്ചയ്ക്ക് രണ്ടു മണിക്ക് വരാം. വന്നു നോക്കാൻ 250 രൂപ, part മാറ്റണമെങ്കിൽ വേറെ.
+A: Payment എപ്പോഴാണ്?
+U: പണി കഴിഞ്ഞിട്ട് തന്നാൽ മതി.
+A: നന്ദി, ചോദിച്ചിട്ട് വിളിക്കാം.
+'''
+expect = { service = "offer", kind = "booking", amount = 250 }

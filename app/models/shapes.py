@@ -36,9 +36,9 @@ class ErrandWish(Fill):
     contact_name: str | None = Field(None, description="who to ring, if not in the contacts list")
     contact_phone: str | None = Field(None, description="digits, only if a number was given for them")
     message: bool = Field(False, description="true: only pass something on. false: ask, order or arrange")
-    has_personal: bool = Field(False, description="the request itself tells something private about her")
+    has_personal: bool = Field(False, description="the request itself tells something private about them")
     confirmed: bool = Field(
-        False, description="the agent asked 'shall I call them about this?' and she agreed"
+        False, description="the agent asked 'shall I call them about this?' and they agreed"
     )
     go_ahead: GoAhead | None = Field(None, description=GO_AHEAD)
     forbidden: bool = Field(
@@ -204,7 +204,10 @@ class SaveCommitReply(Call):
     what: str | None = Field(None, description="what is offered now, in English")
     amount_rupees: float | None = Field(None, description="total price now, as they said it; null if none")
     when_text: str | None = None
-    exact_match: bool = True
+    exact_match: bool = Field(
+        True,
+        description="false only for another brand, product or strength; a new price or time is still true",
+    )
     answer: str | None = Field(None, description="what they answered, in English")
     result_line: int | None = Field(None, description="line that shows the result")
 

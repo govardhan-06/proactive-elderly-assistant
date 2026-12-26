@@ -37,6 +37,13 @@ def find(quote: str | None, turns: list[Turn], role: str) -> int | None:
     return where if best >= ENOUGH else None
 
 
+def is_whole(quote: str, turn: Turn) -> bool:
+    """The quote holds the turn from start to end, not a part of it."""
+    return any(
+        _share(_plain(text), _plain(quote)) >= ENOUGH for text in (turn.original, turn.english) if text
+    )
+
+
 def same_thing(new: str, old: str) -> bool:
     """The new text only repeats the old one: the same words, and no other number."""
     return numbers(new) <= numbers(old) and _share(_plain(new), _plain(old)) >= ENOUGH

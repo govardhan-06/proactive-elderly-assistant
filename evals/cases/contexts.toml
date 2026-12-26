@@ -86,3 +86,15 @@ language = "Hindi"
 person_name = "Joseph"
 language = "English"
 errand = { id = 33, kind = "appointment", started_by = "person", goal = "Book a visit with the skin doctor", details = { action = "new appointment", with_whom = "the skin doctor" }, contact_id = 3, contact_name = "Karuna Clinic" }
+
+[raghavan_plain]
+person_name = "Raghavan"
+language = "Malayalam"
+
+[raghavan_tv]
+person_name = "Raghavan"
+language = "Malayalam"
+contact_name = "Star Electronics"
+share_fields = ["person_name", "address"]
+errand = { id = 41, kind = "general", started_by = "person", goal = "Get the television repaired", details = { request = "When can somebody come to repair the television, and what does it cost?" }, contact_id = 9, contact_name = "Star Electronics", confirmed = true }
+offer = { kind = "booking", what = "A technician comes on Wednesday at 3 pm to repair the television", amount_paise = 40000, when_text = "Wednesday 3 pm" }
