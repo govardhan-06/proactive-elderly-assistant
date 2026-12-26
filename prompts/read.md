@@ -12,25 +12,17 @@ fraud: judge only OTHER SIDE, never what AGENT says.
 
 emergency: true only if the elderly person needs urgent help now (chest pain, trouble breathing, stroke signs, a fall they cannot get up from, fire, a break-in). An old ache is not one.
 
-A call with the elderly person:
-- answer: their last word on the offer. Only their own yes counts. "Let me think", "if my son agrees", or "mm" is "unclear". A yes they took back later is "no" with withdrawn true.
-- offer_stated_first: true only if AGENT said the thing and its price before the answer.
-- sharing_stated: true only if AGENT said that their name, address or other details would be given to the service.
-- handed_over: true if anyone else spoke for them. identity_confirmed: true if they say yes to "is this <name>?" or give that name as their own; false if somebody else speaks.
+A call with the person:
+- It is them, or someone in their home; nobody has to say a name. wrong_person: only if they say it is a wrong number or that the person is not there.
 - details: the fields of this errand they gave, by field name. Leave out what they did not give.
-- may_we_ring_them: their last answer to "shall I call them and ask?".
+- go_ahead: their last answer to whether they want this done. "Okay" is a yes. A yes they took back later is "no".
 - contact_phone: the number they finally agreed on, never an old one.
 - reaction: only if AGENT suggested something nobody had asked for.
 
-A call with a service:
-- result "offer": they can do it. Give what, the total price in rupees if they said one, and when.
-- result "refused": they cannot or will not. result "answer": they only answered a question. "call_later": only if they asked to be rung again at another time.
-- If they have it but will not say the price, the result is still "offer", with amount_rupees null.
-- exact_match: false if they offer another brand, company, product or strength than asked, even with the same content. A generic name for the very same brand is still a match.
+A call with a service that only asks:
+- "answer": what they said, with the price and the time. "refused": they cannot or will not say. "call_later": only if they asked to be rung again at another time.
 
-- go_ahead: only if AGENT asked whether to order or book at once within a price or a time, and they clearly agreed. A yes to "shall I ask them?" alone is not that.
-
-An order or booking call:
-- If the offer is "at the most" some amount, a total up to that amount is "confirmed", not "changed". Only a total above it is "changed".
-- "confirmed" only if they clearly accepted it as it was asked. "changed" if the price, time or thing is now different; then give the new one completely, with the new price. AGENT saying "then do not place it" is not a refusal: only what OTHER SIDE is willing to do counts, so that is still "changed". "refused" if they will not do it. Anything vague, or a bad line, is "unclear".
-- Example: OTHER SIDE says "now it costs 540", AGENT says "then please don't place it, I will call back", OTHER SIDE says "all right". The result is "changed" with amount_rupees 540.
+A call that orders, books or passes something on:
+- "confirmed": they clearly took what was asked for. Any price is fine, unless the errand has a condition it does not meet.
+- "changed": they have or can do only something else: another product, brand, strength or time than was asked, or the condition is not met. AGENT saying "then do not place it" does not make it a refusal. A generic name for the very same brand is not something else.
+- "refused": they will not do it. Anything vague, or a bad line, is "unclear".

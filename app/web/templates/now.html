@@ -15,8 +15,7 @@
 {% if messages %}
 <h2>Messages from {{ person }}</h2>
 {% for m in messages %}
-<div class="message"><q data-news>{{ m.text | hide_numbers }}</q><span class="soft">{{ m.at }}. {{ m.became }}</span>
-{% if m.unverified %}<em>This came from a call using {{ person }}’s number. Please ring them before acting on it.</em>{% endif %}</div>
+<div class="message"><q data-news>{{ m.text | hide_numbers }}</q><span class="soft">{{ m.at }}. {{ m.became }}</span></div>
 {% endfor %}
 {% endif %}
 

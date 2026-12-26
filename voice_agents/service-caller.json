@@ -3,8 +3,8 @@
   "app_id": "service-cal-1642f726-bc22",
   "instructions_file": "service-caller.md",
   "greeting": {
-    "Malayalam": "നമസ്കാരം. ഞാൻ ഒരു എഐ സഹായിയാണ്. ഒരു കസ്റ്റമർക്കു വേണ്ടി വിളിക്കുന്നതാണ്. ഒരു കാര്യം ചോദിച്ചോട്ടെ?",
-    "English": "Hello. I am an AI assistant, calling for a customer. May I ask you something?",
+    "Malayalam": "ഹലോ, സഹായിയിലെ ഹരിയാ, AI അസിസ്റ്റന്റ്. ഒരാൾക്കു വേണ്ടി വിളിച്ചതാ.",
+    "English": "Hello, I'm Hari, an AI assistant from Sahai, calling for someone.",
     "Hindi": "नमस्ते। मैं एक एआई सहायक हूँ और एक ग्राहक की ओर से फ़ोन कर रहा हूँ। क्या मैं एक बात पूछ सकता हूँ?",
     "Tamil": "வணக்கம். நான் ஒரு ஏஐ உதவியாளர். ஒரு வாடிக்கையாளருக்காக அழைக்கிறேன். ஒன்று கேட்கலாமா?",
     "Telugu": "నమస్కారం. నేను ఒక ఏఐ అసిస్టెంట్‌ని. ఒక కస్టమర్ తరఫున ఫోన్ చేస్తున్నాను. ఒక విషయం అడగవచ్చా?",

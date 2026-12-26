@@ -20,14 +20,13 @@ LIVE = (
     " or (c.state = 'ended' and c.result = 'connected' and c.read_at is null))"
 )
 CALL = (
-    "select c.*, o.name as contact_name, o.phone as contact_phone, s.id as consent_id,"
-    " s.evidence as yes_evidence, m.status as commitment, c.other_number = p.phone as from_her,"
-    " e.confirmed_evidence->>'conversation_id' = c.id::text as confirmed_details,"
-    " exists (select 1 from offers where conversation_id = c.id) as made_offer"
+    "select c.*, o.name as contact_name, o.phone as contact_phone, m.status as commitment,"
+    " c.other_number = p.phone as from_her,"
+    " e.asked_in = c.id as asked_here"
     " from conversations c join people p on p.id = c.person_id"
     " left join contacts o on o.id = c.contact_id or (c.purpose = 'inbound' and c.contact_id is null"
     "   and o.person_id = c.person_id and o.phone = c.other_number)"
-    " left join consents s on s.conversation_id = c.id left join commitments m on m.id = c.commitment_id"
+    " left join commitments m on m.id = c.commitment_id"
     " left join errands e on e.id = c.errand_id"
 )
 
@@ -185,24 +184,16 @@ def errand_card(v: Viewer, errand_id: int) -> dict[str, Any]:
     e = errand_view(v.tx, errand_id)
     around, extra = _around(v, errand_id)
     status = words.status(e, around)
-    offer = None
-    if e.offer_id:
-        priced = e.offer_amount_paise is not None
-        offer = {
-            "amount": ("up to " * e.offer_is_limit + rupees(e.offer_amount_paise)) if priced else None,
-            "no_price": not priced and not e.offer_is_limit and e.offer_kind != "message",
-            "what": e.offer_text,
-            "who": e.contact_name,
-            "when": e.offer_when,
-            "is_new": e.contact_is_new,
-        }
+    price = None
+    if e.commitment == "confirmed":
+        price = {"amount": rupees(e.price_paise) if e.price_paise is not None else None, "when": e.when_text}
     calls, paise = _cost(v, "errand_id", errand_id)
     return {
         "id": errand_id,
         "goal": e.goal,
         "status": status,
         "steps": status.steps,
-        "offer": offer,
+        "price": price,
         "is_open": e.status == "open",
         "can_cancel": e.status == "open" and e.outcome is None,
         "why": extra["why"],
@@ -225,7 +216,7 @@ def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
     )[0]
     call = v.rows(
         "select case when c.errand_id = %s then c.purpose else 'tell_elder' end as purpose, c.state,"
-        f" c.offer_id from conversations c where c.person_id = %s and {LIVE} and c.purpose <> 'inbound'"
+        f" c.id from conversations c where c.person_id = %s and {LIVE} and c.purpose <> 'inbound'"
         " and (c.errand_id = %s"
         " or exists (select 1 from topics t where t.conversation_id = c.id and t.errand_id = %s))"
         " order by c.state = 'queued', c.id desc limit 1",
@@ -242,12 +233,12 @@ def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
         errand_id,
     )[0]
     yes = v.rows(
-        "select s.shared_fields, bool_or(c.state = 'lost' or (c.result = 'connected'"
+        "select bool_or(c.state = 'lost' or (c.result = 'connected'"
         "   and c.reading #>> '{commit,result}' = 'changed')) as maybe, bool_or(c.result = 'connected'"
         "   and c.reading #>> '{commit,result}' is distinct from 'changed') as reached"
-        " from commitments m join consents s on s.id = m.consent_id"
+        " from commitments m"
         " left join conversations c on c.commitment_id = m.id where m.errand_id = %s"
-        " group by m.id, s.id order by reached desc nulls last, maybe desc nulls last limit 1",
+        " group by m.id order by reached desc nulls last, maybe desc nulls last limit 1",
         errand_id,
     )
     given = yes and ("yes" if yes[0]["reached"] else "maybe" if yes[0]["maybe"] else None)
@@ -265,7 +256,6 @@ def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
         paused_until=v.paused_until(),
         stopped=calls_stopped(v.tx)[0],
         resumes=v.local(wakes["due_at"]) if v.now < (wakes["due_at"] or v.now) < FOREVER else None,
-        shared=tuple(yes[0]["shared_fields"]) if yes else (),
         given=given or None,
         replaced=row["new_id"] is not None,
         now=v.now,
@@ -312,7 +302,7 @@ def _call_entry(v: Viewer, call_id: int, call: dict | None = None, errand_id: in
     c = call or v.rows(f"{CALL} where c.person_id = %s and c.id = %s", v.id, call_id)[0]
     reading = c["reading"] or {}
     contact = c["contact_name"] and f"{c['contact_name']}, number ending {c['contact_phone'][-4:]}"
-    parts = [(reading.get(part) or {}).get("evidence") for part in ("consent", "commit", "safety")]
+    parts = [(reading.get(part) or {}).get("evidence") for part in ("commit", "safety")]
     events = v.rows(
         "select text, evidence from events where person_id = %s and conversation_id = %s"
         " and errand_id is not distinct from coalesce(%s, errand_id) order by id",
@@ -323,7 +313,7 @@ def _call_entry(v: Viewer, call_id: int, call: dict | None = None, errand_id: in
     about_this = errand_id is None or c["errand_id"] == errand_id
     if about_this:
         text = call_line(c, contact, v.person["name"])
-        said = quotes(reading.get("key_lines"), c["yes_evidence"], *parts, *(e["evidence"] for e in events))
+        said = quotes(reading.get("key_lines"), *parts, *(e["evidence"] for e in events))
     else:  # a call mostly about something else, which also told her this
         text = call_line({**c, "purpose": "tell_elder"}, None, v.person["name"])
         said = quotes(*(e["evidence"] for e in events))
@@ -353,7 +343,7 @@ def _event_entry(v: Viewer, event_id: int, event: dict | None = None) -> dict:
 def _items(v: Viewer, condition: str, *args) -> list[dict]:
     """Things asked for, each with what became of it. `condition` is ours, never typed text."""
     rows = v.rows(
-        "select i.*, q.from_role, q.trust, e.goal, e.id as errand_id, w.goal as waits_for,"
+        "select i.*, q.from_role, e.goal, e.id as errand_id, w.goal as waits_for,"
         " q.created_at from items i join requests q on q.id = i.request_id"
         " left join errands e on e.item_id = i.id left join errands w on w.id = i.after_errand_id"
         f" and w.outcome is null where i.person_id = %s and {condition} order by i.id",
@@ -368,7 +358,6 @@ def _items(v: Viewer, condition: str, *args) -> list[dict]:
             "text": row["data"].get("text") or "",
             "became": _became(row),
             "has_errand": row["errand_id"] is not None,
-            "unverified": row["trust"] == "unverified",
             "at": v.when(v.audit(row["created_at"])),
         }
         for row in rows

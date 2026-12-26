@@ -104,15 +104,6 @@ def _never(tx: Tx, ids: dict, purpose: Purpose, person: dict, red_alert: bool) -
             return reason
     else:
         return "not a call we place"
-    if ids["errand"] is not None and not red_alert:
-        made = tx.execute(
-            "select count(*) as n from conversations where errand_id = %(errand)s and purpose <> 'inbound'"
-            " and state <> 'cancelled' and id is distinct from %(self)s::bigint",
-            ids,
-        ).fetchone()["n"]
-        kept_for_telling_her = 1 if purpose in ("ask_service", "commit", "ask_elder") else 0
-        if made >= settings.max_calls_per_errand - kept_for_telling_her:
-            return "this errand has used all its calls"
     return None
 
 
@@ -162,7 +153,7 @@ def _wait(
     if paused_until and paused_until > now:
         reason, until = "calls are paused", paused_until.astimezone(now.tzinfo)
     midnight = datetime.combine(now.date() + timedelta(days=1), time(), now.tzinfo)
-    if until < midnight and _cap_reached(tx, ids, purpose, midnight - timedelta(days=1)):
+    if until < midnight and _budget_is_spent(tx, ids, purpose, midnight - timedelta(days=1)):
         reason, until = "the daily limit is reached", midnight
     opens, closes = settings.call_window
     if not (any_hour and until == now) and not opens <= until.time() < closes:
@@ -171,22 +162,15 @@ def _wait(
     return reason, until
 
 
-def _cap_reached(tx: Tx, ids: dict, purpose: Purpose, since: datetime) -> bool:
-    """Calls count on the day they started; waiting ones count now. Inbound calls cost money but are not
-    calls we made. shortcut: two people queued at the same instant can pass the shared cap by one call,
-    lock the switches row here if that ever matters."""
-    used = tx.execute(
-        "select count(*) filter (where person_id = %(person)s and purpose <> 'inbound') as calls,"
-        " coalesce(sum(cost_paise) filter (where person_id = %(person)s), 0) as own,"
-        " coalesce(sum(cost_paise), 0) as everybodys"
-        " from conversations where state <> 'cancelled' and id is distinct from %(self)s::bigint"
+def _budget_is_spent(tx: Tx, ids: dict, purpose: Purpose, since: datetime) -> bool:
+    """What all calls together may cost in a day. A call counts on the day it started, a waiting one now.
+    shortcut: two people queued at the same instant can pass it by one call, lock the switches row here if
+    that ever matters."""
+    spent = tx.execute(
+        "select coalesce(sum(cost_paise), 0) as paise from conversations"
+        " where state <> 'cancelled' and id is distinct from %(self)s::bigint"
         " and (state in ('queued', 'starting', 'active')"
         "      or coalesce(started_at, ended_at, created_at) >= %(since)s)",
         ids | {"since": since},
-    ).fetchone()
-    cost = worst_cost_paise(purpose)
-    return (
-        used["calls"] >= settings.max_calls_per_person_per_day
-        or used["own"] + cost > settings.max_spend_rs_per_person_per_day * 100
-        or used["everybodys"] + cost > settings.max_spend_rs_per_day * 100
-    )
+    ).fetchone()["paise"]
+    return spent + worst_cost_paise(purpose) > settings.max_spend_rs_per_day * 100

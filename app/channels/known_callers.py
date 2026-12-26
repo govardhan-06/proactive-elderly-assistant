@@ -39,9 +39,14 @@ def sync() -> int:
                     "known_facts": wording.known_facts(tx, person["id"]),
                     "errand_guide": guide,
                 },
-                "app_overrides": {"initial_language_name": person["language"]},
+                "app_overrides": {
+                    "initial_language_name": person["language"],
+                    "initial_bot_message": wording.opening(
+                        "inbound", person["language"], call_them=person["called"] or person["name"]
+                    ),
+                },
             }
-            for person in tx.execute("select id, name, phone, language from people order by id").fetchall()
+            for person in tx.execute("select * from people order by id").fetchall()
         ]
     key = f"known_callers:{settings.database_url.rsplit('/', 1)[-1]}"
     with Redis.from_url(settings.redis_url, decode_responses=True, socket_timeout=5) as redis:

@@ -11,7 +11,7 @@ class Shape(BaseModel):
 
 Purpose = Literal["inbound", "ask_service", "commit", "ask_elder", "tell_elder", "tell_family"]
 Result = Literal["connected", "no_answer", "busy", "failed"]
-OfferKind = Literal["order", "booking", "cancellation", "message"]
+Act = Literal["order", "booking", "cancellation", "message"]
 
 
 # ---- may we contact this number now? (app/guard.py) -----------------------------
@@ -26,6 +26,7 @@ class FieldSpec(Shape):
     name: str
     ask: str
     required: bool = True
+    default: str | None = None             # used, and said with the result, when nobody named it
 
 
 class ErrandType(Shape):
@@ -33,10 +34,9 @@ class ErrandType(Shape):
     use_when: str
     fields: list[FieldSpec]
     find_out: list[str]                    # what to learn from the service
-    share_before_yes: list[str]            # field names only
-    share_after_yes: list[str] = []        # field names, or "person_name" / "address"
-    commits: list[OfferKind]
-    exact_match: bool = False              # True: a substitute is a refusal
+    share_always: list[str]                # the request itself: field names only
+    share_to_place: list[str] = []         # needed only to order or book: field names, or "person_name" / "address"
+    commits: list[Act]
     guidance: list[str]                    # short rules for the agent and the voice agents
 
 
@@ -57,6 +57,7 @@ class Outgoing(Shape):
     language: str
     variables: dict[str, str]              # exactly the names in VOICE_VARIABLES
     webhook_token: str
+    opening: str = ""                      # the first sentence; "": the agent's own
 
 
 class ConversationResult(Shape):
@@ -102,14 +103,6 @@ class Evidence(Shape):                     # one redacted line
     english: str
 
 
-class YesUpTo(Shape):                      # "if it is up to Rs 500, just order it": her clear yes, given before anyone was rung
-    kind: OfferKind                        # one of the errand type's `commits`, never message
-    amount_paise: int | None = Field(None, ge=0)  # the most it may cost; an order always has one
-    when_text: str | None = Field(None, max_length=200)  # by when, or which times suit her
-    evidence: Evidence                     # the line where she agreed
-    scores: dict[str, float] = {}
-
-
 class ErrandDraft(Shape):
     kind: str
     goal: str = Field(max_length=300)
@@ -117,10 +110,7 @@ class ErrandDraft(Shape):
     contact_id: int | None = None          # a known contact
     contact_name: str | None = None        # or a new one
     contact_phone: str | None = None       # only when two extractions agree and it was read back
-    message: bool = False                  # pass something on, rather than ask
-    has_personal: bool = False             # needs her yes before anyone hears it
-    confirmed: bool = False                # she said yes to "Shall I call X and ask ...?"
-    yes_up_to: YesUpTo | None = None       # only from a call with her; set only when both models agree
+    wants: Act | None = None               # what they asked us to get done; None: they only want to know something
     allowed: bool = True                   # False: money transfer, bank account, emergency service
 
 
@@ -190,35 +180,15 @@ class Safety(Shape):
     evidence: Evidence | None = None
 
 
-class OfferSeen(Shape):
-    kind: OfferKind
-    what: str = Field(max_length=300)
-    amount_paise: int | None = Field(None, ge=0)  # an order without one is stored as unclear, not as an offer
-    when_text: str | None = None
-    exact_match: bool = True
-    is_limit: bool = False                 # ReadInput only: amount_paise is the most she agreed to, not a price
-
-
 class ServiceReply(Shape):                 # ask_service
-    result: Literal["offer", "answer", "call_later", "refused", "unclear"]
-    offer: OfferSeen | None = None
+    result: Literal["answer", "call_later", "refused", "unclear"]
     answer: str | None = None
     call_later_at: datetime | None = None
 
 
-class ConsentRead(Shape):                  # ask_elder about an offer; "yes" and every bool True = consent
-    answer: Literal["yes", "no", "unclear"]
-    offer_stated_first: bool
-    sharing_stated: bool
-    not_withdrawn: bool
-    evidence: Evidence | None = None
-    scores: dict[str, float] = {}
-
-
 class CommitReply(Shape):                  # commit
-    result: Literal["confirmed", "refused", "changed", "unclear"]
-    new_offer: OfferSeen | None = None
-    answer: str | None = None
+    result: Literal["confirmed", "refused", "changed", "unclear"]  # changed: not as asked, so not placed
+    answer: str | None = None              # refused, changed: what they said they have or can do
     amount_paise: int | None = Field(None, ge=0)  # confirmed: the real total they said
     when_text: str | None = None           # confirmed: the day or time they said
     evidence: Evidence | None = None
@@ -226,16 +196,13 @@ class CommitReply(Shape):                  # commit
 
 class Reading(Shape):
     safety: Safety
-    identity_confirmed: bool = False       # she said who she is before anything was disclosed
-    handed_over: bool = False
+    wrong_person: bool = False             # a wrong number, or the person is not there
     heard: bool = False                    # every call we place to her or her family: what we had to tell was listened to
     reaction: Literal["yes", "no", "ignored"] | None = None  # to something we raised ourselves
-    details_confirmed: bool = False        # ask_elder about details
+    details_confirmed: bool = False        # ask_elder: a yes to something they had not asked for themselves
     details: dict[str, str] = {}
-    yes_up_to: YesUpTo | None = None       # ask_elder about details: she also agreed to go ahead within a limit
     contact_phone: str | None = None
     service: ServiceReply | None = None
-    consent: ConsentRead | None = None
     commit: CommitReply | None = None
     items: list[Item] = Field([], max_length=6)
     caller_claims: str | None = None       # unknown caller: who they say they are, for whom
@@ -255,19 +222,13 @@ class ErrandView(Shape):
     contact_name: str | None = None
     contact_is_new: bool = False
     confirmed: bool = False
-    yes_first: bool = False
-    has_personal: bool = False
     after_errand_id: int | None = None
     schedules_left: int = 3
     searched: bool = False
-    offer_id: int | None = None
-    offer_kind: OfferKind | None = None
-    offer_text: str | None = None
-    offer_amount_paise: int | None = None
-    offer_when: str | None = None
-    offer_is_limit: bool = False           # offer_amount_paise is the most she agreed to; no price is known yet
-    consent: bool = False
+    wants: Act | None = None               # None: only a question
     commitment: str | None = None
+    price_paise: int | None = None         # what they said it costs, once it is placed
+    when_text: str | None = None
     tries: dict[str, int] = {}             # by purpose
     last_result: str | None = None
     outcome: str | None = None
@@ -319,9 +280,7 @@ class ReadInput(Shape):
     output_variables: dict[str, Any] = {}
     errand: ErrandView | None = None
     errand_type: ErrandType | None = None
-    offer: OfferSeen | None = None
     contact_name: str | None = None
-    share_fields: list[str] = []
     contacts: list[dict[str, Any]] = []
     errands: list[ErrandView] = []
     memory: list[dict[str, Any]] = []

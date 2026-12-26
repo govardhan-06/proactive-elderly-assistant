@@ -26,8 +26,8 @@ def _read(path: Path) -> ErrandType:
     except ValueError as error:  # bad TOML, unknown or missing keys
         raise BadErrandType(f"{path}: {error}") from error
     fields = {field.name for field in errand_type.fields}
-    unknown = (set(errand_type.share_before_yes) - fields) | (
-        set(errand_type.share_after_yes) - fields - {"person_name", "address"}
+    unknown = (set(errand_type.share_always) - fields) | (
+        set(errand_type.share_to_place) - fields - {"person_name", "address"}
     )
     if unknown:
         raise BadErrandType(f"{path}: shares fields that do not exist: {', '.join(sorted(unknown))}")

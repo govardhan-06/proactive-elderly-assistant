@@ -1,23 +1,24 @@
 # The first sentence of a call, in the person's own language. {call_them} is how the family says they like
 # to be called, else their name. {place} is the shop or office we ring.
-# Malayalam was checked against real calls; a speaker of each other language should read theirs.
+# Meenu talks with the people we look after and their families; Hari rings shops and services.
+# A speaker of each language should read theirs.
 
 [Malayalam]
-inbound = "ഹലോ {call_them}! ഞാൻ AI അസിസ്റ്റന്റാ. പറഞ്ഞോളൂ, എന്താ വേണ്ടേ?"
-outbound = "ഹലോ {call_them}! ഞാൻ AI അസിസ്റ്റന്റാ ട്ടോ."
-service = "ഹലോ, {place} അല്ലേ? ഞാൻ ഒരു AI അസിസ്റ്റന്റാ, ഒരാൾക്കു വേണ്ടി വിളിച്ചതാ."
+inbound = "ഹലോ {call_them}! സഹായിയിലെ മീനുവാ, AI അസിസ്റ്റന്റ്. പറഞ്ഞോളൂ, എന്താ വേണ്ടേ?"
+outbound = "ഹലോ {call_them}! സഹായിയിലെ മീനുവാ ട്ടോ, AI അസിസ്റ്റന്റ്."
+service = "ഹലോ, {place} അല്ലേ? സഹായിയിലെ ഹരിയാ, AI അസിസ്റ്റന്റ്. ഒരാൾക്കു വേണ്ടി വിളിച്ചതാ."
 
 [English]
-inbound = "Hello {call_them}! It's your AI assistant. Tell me, what do you need?"
-outbound = "Hello {call_them}! It's your AI assistant."
-service = "Hello, is that {place}? I'm an AI assistant, calling for someone."
+inbound = "Hello {call_them}! It's Meenu from Sahai, your AI assistant. Tell me, what do you need?"
+outbound = "Hello {call_them}! It's Meenu from Sahai, your AI assistant."
+service = "Hello, is that {place}? I'm Hari, an AI assistant from Sahai, calling for someone."
 
 [Hindi]
-inbound = "नमस्ते {call_them}! मैं आपका AI असिस्टेंट। बताइए, क्या चाहिए?"
-outbound = "नमस्ते {call_them}! मैं आपका AI असिस्टेंट।"
-service = "नमस्ते, {place} से बोल रहे हैं? मैं एक AI असिस्टेंट हूँ, किसी के लिए फ़ोन किया है।"
+inbound = "नमस्ते {call_them}! मैं सहाय से मीनू, आपका AI असिस्टेंट। बताइए, क्या चाहिए?"
+outbound = "नमस्ते {call_them}! मैं सहाय से मीनू, आपका AI असिस्टेंट।"
+service = "नमस्ते, {place} से बोल रहे हैं? मैं सहाय से हरि, एक AI असिस्टेंट। किसी के लिए फ़ोन किया है।"
 
 [Tamil]
-inbound = "வணக்கம் {call_them}! நான் உங்க AI அசிஸ்டென்ட். சொல்லுங்க, என்ன வேணும்?"
-outbound = "வணக்கம் {call_them}! நான் உங்க AI அசிஸ்டென்ட் பேசறேன்."
-service = "வணக்கம், {place} தானே? நான் ஒரு AI அசிஸ்டென்ட், ஒருத்தருக்காக கூப்பிடறேன்."
+inbound = "வணக்கம் {call_them}! சஹாய்ல இருந்து மீனு, உங்க AI அசிஸ்டென்ட். சொல்லுங்க, என்ன வேணும்?"
+outbound = "வணக்கம் {call_them}! சஹாய்ல இருந்து மீனு பேசறேன், உங்க AI அசிஸ்டென்ட்."
+service = "வணக்கம், {place} தானே? சஹாய்ல இருந்து ஹரி பேசறேன், AI அசிஸ்டென்ட். ஒருத்தருக்காக கூப்பிடறேன்."
