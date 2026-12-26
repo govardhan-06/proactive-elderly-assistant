@@ -19,6 +19,8 @@ FORMS = [
     "/switch",
     "/places",
     "/reminders",
+    "/medicines/photo",
+    "/medicines",
     "/reminders/{id}/cancel",
     "/schedules/{id}/cancel",
     "/errands/{id}/cancel",

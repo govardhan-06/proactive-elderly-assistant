@@ -57,3 +57,4 @@ button:disabled{opacity:.6}button.stop{background:var(--red);border-color:var(--
 .stars{display:flex;flex-wrap:wrap;align-items:center;gap:0;margin-top:6px}.stars span{flex-basis:100%}.stars button{border:0;background:none;color:var(--acc);font-size:30px;line-height:1;padding:0 5px;min-height:44px}.rating{white-space:nowrap}.small{display:inline-block;padding:8px 0;font-size:15px}
 .pair{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}.pair button{margin:0}
 .said form{margin-top:12px}
+.medicine{border-top:1px solid var(--line);margin-top:14px;padding-top:18px}.medicine legend{float:left;padding:0}.medicine .two{align-items:start}.medicine input[type=time]{appearance:none}
