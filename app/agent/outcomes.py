@@ -3,6 +3,8 @@
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+from psycopg.types.json import Jsonb
+
 from app import actions, clock, errand_types
 from app.config import settings
 from app.db import Tx
@@ -116,7 +118,11 @@ def _expect_next(tx: Tx, person_id: int, errand: ErrandFacts) -> None:
     if lasts.isdecimal() and 0 < int(lasts) <= 3660:
         today = clock.now().astimezone(ZoneInfo(supply["timezone"])).date()
         due_on = max(supply["due_on"] or today, today) + timedelta(days=int(lasts))
+    paid = {}
+    if errand.offer_amount_paise and not errand.offer_is_limit:
+        paid = {"last_price_rs": f"{errand.offer_amount_paise / 100:.2f}".removesuffix(".00")}
     tx.execute(
-        "update memory set due_on = %s, contact_id = coalesce(contact_id, %s) where id = %s",
-        [due_on, errand.contact_id, errand.memory_id],
+        "update memory set due_on = %s, contact_id = coalesce(contact_id, %s), data = data || %s"
+        " where id = %s",
+        [due_on, errand.contact_id, Jsonb(paid), errand.memory_id],
     )

@@ -30,7 +30,8 @@ def next_call(errand: ErrandFacts) -> NextCall | None:
         return "service" if _again(errand.asked_service) else None
     if errand.offer_id is None:
         return "service" if _again(errand.asked_service) and not errand.yes_first else None
-    if errand.contact_is_new or not outcomes.acceptable(errand):
+    first_time = errand.contact_is_new and not (errand.offer_is_limit and errand.contact_trusted)
+    if first_time or not outcomes.acceptable(errand):
         return None
     if not errand.consent:
         return "offer" if _again(errand.asked_offer) else None

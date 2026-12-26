@@ -23,7 +23,7 @@ from app.contracts import ModelUnavailable, Usage
 CHAT, JUDGE, TRANSLATE = "sarvam-105b", "sarvam-prism", "mayura:v1"
 PAISE = {CHAT: (0.001, 0.0025), JUDGE: (0.0004, 0)}  # a token in, a token out; Rs 10 and Rs 25 a million
 PAISE_PER_CHARACTER = 0.2
-RETRY = {"max_retries": 2, "timeout_in_seconds": 60}  # by the SDK, for 5xx and short bursts
+RETRY = {"max_retries": 2, "timeout_in_seconds": 120}  # by the SDK, for 5xx and short bursts
 TEMPERATURES = (0.1, 0.5, 0.8)  # a try each: at times 105B only writes spaces, and a cool retry repeats it
 PATIENCE = 90  # seconds to wait in all when over 60 requests a minute
 
@@ -31,7 +31,7 @@ PATIENCE = 90  # seconds to wait in all when over 60 requests a minute
 class Sarvam:
     def __init__(self, key: SecretStr):
         self.chat = ChatSarvam(
-            model=CHAT, temperature=0.1, max_tokens=2000, max_retries=2, timeout=60, api_key=key,
+            model=CHAT, temperature=0.1, max_tokens=2000, max_retries=2, timeout=120, api_key=key,
             reasoning_effort="none",
         )  # fmt: skip
         self.api = SarvamAI(api_subscription_key=key.get_secret_value())

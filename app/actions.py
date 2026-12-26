@@ -9,10 +9,12 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from app import clock
-from app.contracts import MemoryDraft, ReminderDraft
+from app import clock, errand_types
+from app.config import settings
+from app.contracts import MemoryDraft, ReminderDraft, YesUpTo
 from app.db import FOREVER, Tx, lock_person
 from app.guard import normal_number
+from app.state import shared_fields
 
 
 def record_event(
@@ -206,6 +208,46 @@ def defer(tx: Tx, person_id: int, until: datetime) -> None:
         " do update set due_at = least(wakeups.due_at, excluded.due_at)",
         [person_id, f"deferred:{uuid4()}", until],
     )
+
+
+def agree_up_to(tx: Tx, errand_id: int, conversation_id: int, yes: YesUpTo) -> bool:
+    """Her yes, given while she asked: go ahead with exactly this, within her limit, without ringing her
+    again. The caller has checked that it was her, and that the contact is one we know."""
+    errand = tx.execute(
+        "select e.*, p.name, p.address, coalesce(c.ended_at, c.started_at, c.created_at) as said_at"
+        " from errands e join people p on p.id = e.person_id"
+        " join conversations c on c.id = %s and c.person_id = e.person_id where e.id = %s",
+        [conversation_id, errand_id],
+    ).fetchone()
+    kind = errand_types.load().get(errand["kind"])
+    if kind is None or yes.kind == "message" or yes.kind not in kind.commits:
+        return False
+    if yes.kind == "order" and yes.amount_paise is None:
+        return False
+    if (yes.amount_paise or 0) > settings.max_amount_rs * 100:
+        return False
+    if any(field.required and not errand["details"].get(field.name) for field in kind.fields):
+        return False
+    ids = [errand_id, errand["contact_id"], conversation_id]
+    what = ", ".join(str(errand["details"][n]) for n in kind.share_before_yes if errand["details"].get(n))
+    offer = tx.execute(
+        "insert into offers (person_id, errand_id, contact_id, conversation_id, kind, what, amount_paise,"
+        " when_text, is_limit) values (%s, %s, %s, %s, %s, %s, %s, %s, true) returning id",
+        [errand["person_id"], *ids, yes.kind, what[:300], yes.amount_paise, yes.when_text],
+    ).fetchone()["id"]
+    tx.execute(
+        "insert into consents (offer_id, errand_id, contact_id, conversation_id, shared_fields, evidence,"
+        " scores, created_at) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+        [
+            offer,
+            *ids,
+            shared_fields(errand, errand["details"], kind),
+            Jsonb(yes.evidence.model_dump()),
+            Jsonb(yes.scores),
+            min(errand["said_at"], clock.now()),
+        ],
+    )
+    return True
 
 
 def cancel_errand(tx: Tx, person_id: int, errand_id: int) -> bool:

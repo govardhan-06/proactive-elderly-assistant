@@ -5,3 +5,4 @@ This time the request is a whole phone call. Save only NEW wishes that the elder
 - An empty list is the normal result. Do not invent wishes.
 - quote: OTHER SIDE's own words that ask for it, never AGENT's.
 - confirmed: true only if AGENT asked whether to ring somebody about exactly this wish and they said yes.
+- go_ahead: only if AGENT also asked something like "if it is up to 500 rupees, shall I just order it?" and they clearly said yes. A yes to "shall I ask them?" alone is not that. "Tell me the price first" or "let me ask my son" makes it null.

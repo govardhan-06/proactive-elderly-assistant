@@ -43,9 +43,11 @@ def _start_rule(state: State) -> Rule:
             and not _busy(state, memory["contact_id"])
             and state.unprompted_left > 0
         ):
-            for kind, errand_type in errand_types.load().items():
-                if "order" in errand_type.commits:
-                    rule.choices.append(Choice({"what": f"memory:{memory['id']}", "kind": kind}))
+            orders = [t for t in errand_types.load().values() if "order" in t.commits]
+            fitting = [t for t in orders if memory["data"].get(t.fields[0].name)]  # what is stored names it
+            for errand_type in fitting or orders:
+                what = f"memory:{memory['id']}"
+                rule.choices.append(Choice({"what": what, "kind": errand_type.kind}))
     return rule
 
 
@@ -156,7 +158,7 @@ def open_errand(
         and started_by == "person"
         and she_named_it
         and trusted
-        and not (personal or draft.message or after or usual.keys() - given.keys())
+        and not (personal or draft.message or after)
     )
     evidence = item_id and state.item(item_id).evidence
     columns = {
@@ -178,6 +180,8 @@ def open_errand(
     }
     query = f"insert into errands ({', '.join(columns)}) values ({', '.join(['%s'] * len(columns))})"
     errand_id = tx.execute(query + " returning id", list(columns.values())).fetchone()["id"]
+    if confirmed and draft.yes_up_to and item_id:
+        actions.agree_up_to(tx, errand_id, state.item_facts[item_id].conversation_id, draft.yes_up_to)
     if outcome:
         outcomes.save(tx, state.person_id, errand_view(tx, errand_id), outcome)
     else:
@@ -318,7 +322,7 @@ def _close_rule(state: State) -> Rule:
         [
             Choice({"errand": errand.id})
             for errand in state.errands
-            if not errand.outcome and not errand.talking and outcomes.work_out(errand, giving_up=True)
+            if not errand.outcome and not errand.pending and outcomes.work_out(errand, giving_up=True)
         ]
     )
 

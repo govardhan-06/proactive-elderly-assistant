@@ -281,7 +281,7 @@ def process_inbox(inbox_id: int) -> None:
             "update inbox set claimed_until = %s, attempts = attempts + 1"
             " where id = %s and processed_at is null and (claimed_until is null or claimed_until <= %s)"
             " returning *",
-            [now + timedelta(minutes=10), inbox_id, now],
+            [now + timedelta(minutes=30), inbox_id, now],  # outlasts the slowest AI replies
         ).fetchone()
     if row is None:
         return

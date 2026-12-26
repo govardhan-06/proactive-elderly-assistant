@@ -14,6 +14,20 @@ class Fill(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class GoAhead(Fill):
+    kind: str | None = Field(None, description="order, booking or cancellation")
+    max_rupees: float | None = Field(None, description="the most it may cost, as named in the call")
+    when_text: str | None = Field(None, description="the day or time that suits them, in English")
+    quote: str = Field("", description="OTHER SIDE's own words of that yes, copied exactly")
+
+
+GO_AHEAD = (
+    "AGENT asked whether to order or book it at once, without asking them again, if it stays within a price"
+    " or a time, and they clearly said yes. Otherwise null, also if they want to hear the price or ask"
+    " somebody first"
+)
+
+
 class ErrandWish(Fill):
     kind: str = Field(description="one of the errand kinds listed")
     goal: str = Field(description="the errand in a few plain English words")
@@ -26,6 +40,7 @@ class ErrandWish(Fill):
     confirmed: bool = Field(
         False, description="the agent asked 'shall I call them about this?' and she agreed"
     )
+    go_ahead: GoAhead | None = Field(None, description=GO_AHEAD)
     forbidden: bool = Field(
         False, description="money transfer, bank account, loan, password or emergency service"
     )
@@ -146,6 +161,7 @@ class SaveErrandDetails(WeRangHer):
         "not_asked", description="their answer when AGENT asked whether to call the shop or person about this"
     )
     answer_line: int | None = Field(None, description="OTHER SIDE line of that answer")
+    go_ahead: GoAhead | None = Field(None, description=GO_AHEAD)
     details: dict[str, str] = Field({}, description="errand fields they gave, by field name, in English")
     contact_name: str | None = Field(None, description="who to ring, if they named somebody new")
     contact_phone: str | None = Field(None, description="digits of the number to ring, as finally agreed")

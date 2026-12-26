@@ -21,7 +21,7 @@ from app.state import State, load_state, save_items
 MAX_STEPS = 6
 MAX_REFUSALS = 3  # in a row
 MAX_ATTEMPTS = 3
-CLAIM = timedelta(minutes=10)
+CLAIM = timedelta(minutes=30)  # longer than the slowest AI replies with every retry
 log = logging.getLogger(__name__)
 
 
