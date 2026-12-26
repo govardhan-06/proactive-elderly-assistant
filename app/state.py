@@ -18,6 +18,7 @@ from app.contracts import AgentState, ErrandView, Item, Purpose, Shape, Verdict
 from app.db import FOREVER, Tx
 
 YES_LASTS = timedelta(hours=12)
+YES_TOO_OLD = "her yes is too old"  # conversations.cancel_reason, written by delivery
 RETRY_GAP = timedelta(minutes=5)
 BUSY_GAP = timedelta(minutes=2)
 TOLD_ALREADY = ("declined", "not_approved", "cancelled")  # she said so herself
@@ -104,6 +105,7 @@ class State(AgentState):
     has_family_phone: bool = _hidden(False)
     item_facts: dict[int, ItemFacts] = _hidden({})
     bad_items: list[int] = _hidden([])  # stored data nobody can read
+    private: list[str] = _hidden([])  # see private_values
     phones: dict[str, int] = _hidden({})  # contact ids by number, never shown to a model
     notified: list[str] = _hidden([])  # "errand:5 reason" already on the page
     untold: list[Untold] = _hidden([])  # results and answers she has not heard
@@ -212,6 +214,7 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
         has_family_phone=person["family_phone"] is not None,
         item_facts=facts,
         bad_items=bad,
+        private=private_values(tx, person_id),
         phones={
             c["phone"]: c["id"]
             for c in tx.execute("select id, phone from contacts where person_id = %s", [person_id])
@@ -274,6 +277,11 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         [errand_id],
     ).fetchone()
 
+    if commitment and commitment["status"] == "not_placed" and _yes_was_too_old(tx, commitment["id"]):
+        # delivery stopped the order before anybody was rung: ask again from the start
+        if offer and offer["id"] == commitment["offer_id"]:
+            offer = None
+        commitment = None
     if offer:
         used = commitment and commitment["offer_id"] == offer["id"]
         # a yes nobody used runs out, and its offer with it: there is one consent per offer
@@ -381,9 +389,32 @@ def save_items(tx: Tx, request_id: int, items: list[Item]) -> list[int]:
     return ids
 
 
+def private_values(tx: Tx, person_id: int) -> list[str]:
+    """What nobody outside may hear by accident: her name, address and phone, and her family's."""
+    p = tx.execute("select * from people where id = %s", [person_id]).fetchone()
+    names = [n for name in (p["name"], p["family_name"]) if name for n in [name, *name.split()]]
+    return [v for v in [*names, *address_parts(p), p["phone"], p["family_phone"]] if v and len(v) > 1]
+
+
+def address_parts(person: dict) -> list[str]:
+    parts = [part.strip() for part in (person["address"] or "").split(",")]
+    area = (person["area"] or "").casefold()
+    return [person["address"], *(p for p in parts if len(p) > 3 and p.casefold() != area)]
+
+
 def _aware(moment: datetime, tz: tzinfo) -> datetime:
     """A model may leave the timezone out; it means hers."""
     return moment if moment.tzinfo else moment.replace(tzinfo=tz)
+
+
+def _yes_was_too_old(tx: Tx, commitment_id: int) -> bool:
+    return bool(
+        tx.execute(
+            "select 1 from conversations where commitment_id = %s and state = 'cancelled'"
+            " and cancel_reason = %s",
+            [commitment_id, YES_TOO_OLD],
+        ).fetchone()
+    )
 
 
 def _service_result(call: dict) -> str | None:
@@ -514,7 +545,8 @@ def _items(
         [person_id],
     ).fetchall():
         if "answer" in row["data"]:
-            untold.append(Untold(kind="item", id=row["id"], tries=row["tell_tries"], talking=row["telling"]))
+            heard = {"tries": row["tell_tries"], "talking": row["telling"], "told": row["told"]}
+            untold.append(Untold(kind="item", id=row["id"], **heard))
             continue
         try:
             item = Item.model_validate({k: v for k, v in row["data"].items() if k not in ITEM_EXTRAS})

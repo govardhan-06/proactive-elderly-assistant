@@ -52,7 +52,11 @@ class World:
                 text="t",
                 conversation_id=call,
             )
-        return self.make.item(self.her, type, data=item.model_dump(mode="json"), **columns)
+        item_id = self.make.item(self.her, type, data=item.model_dump(mode="json"), **columns)
+        self.tx.execute(
+            "update requests set understood_at = %s where person_id = %s", [clock.now(), self.her]
+        )
+        return item_id
 
     def errand_item(self, phone=False, columns=None, **draft):
         draft = {"kind": "grocery", "goal": "Get milk", "details": DETAILS["grocery"]} | draft
