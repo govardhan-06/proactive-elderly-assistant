@@ -13,7 +13,6 @@ from fastapi.templating import Jinja2Templates
 from psycopg.errors import UniqueViolation
 
 from app import actions, clock, db, providers
-from app.agent.tools.base import record_usage
 from app.config import settings
 from app.contracts import MemoryDraft, ModelUnavailable, ReminderDraft
 from app.models import prescription
@@ -562,6 +561,7 @@ def _reminder(tz: ZoneInfo, text: str, at: str, repeat: str, ends_on: str) -> Re
 
 # ---- medicines from a photo
 LARGEST_PHOTO = 10 * 1024 * 1024
+PHOTOS_A_DAY = 10  # for one person, as each one costs money
 BY_HAND = " You can also type it in here."
 MEDICINE = {  # what each answer is called in a message, and how long it may be
     "name": ("the name of the medicine", 60),
@@ -574,20 +574,42 @@ MEDICINE = {  # what each answer is called in a message, and how long it may be
 @router.post("/medicines/photo")
 def read_photo(request: Request, session: FamilyForm, photo: Annotated[UploadFile | None, File()] = None):
     """Shows what was read, in a form. Nothing is saved, and the picture is dropped."""
-    found, usage = [], None
+    found = []
     data = photo.file.read(LARGEST_PHOTO + 1) if photo else b""
-    if not (problem := _photo_problem(data)):
+    problem = _photo_problem(data)
+    if not problem and (reserved := _reserve_photo(session["id"])) is None:
+        problem = f"{PHOTOS_A_DAY} photos were read today, which is the most for one day."
+    if not problem:
         try:
             found, usage = prescription.read(data)
+            with db.transaction() as tx:
+                tx.execute("update usage set latency_ms = %s where id = %s", [usage.latency_ms, reserved])
             problem = "" if found else "No medicine was found in that photo. Please try a clearer one."
         except ModelUnavailable as error:
             log.warning("a photo was not read: %s", error)
             problem = "The photo could not be read just now. Please try again in a few minutes."
     problem = problem and problem + BY_HAND
     with db.transaction() as tx:
-        if usage:
-            record_usage(tx, session["id"], usage)
         return person_page(request, session, "medicines", tx, found or [{}], problem=problem)
+
+
+def _reserve_photo(person_id: int) -> int | None:
+    """Its usage row, written before Sarvam is asked, so that a failed try counts too. None: enough today."""
+    now = clock.now()
+    today = now.astimezone(ZoneInfo("Asia/Kolkata")).replace(hour=0, minute=0, second=0, microsecond=0)
+    with db.transaction() as tx:
+        db.lock_person(tx, person_id)
+        read = tx.execute(
+            "select count(*) as n from usage where person_id = %s and model = %s and created_at >= %s",
+            [person_id, prescription.MODEL, today],
+        ).fetchone()["n"]
+        if read >= PHOTOS_A_DAY:
+            return None
+        return tx.execute(
+            "insert into usage (person_id, what, model, latency_ms, cost_paise, created_at)"
+            " values (%s, 'read', %s, 0, %s, %s) returning id",
+            [person_id, prescription.MODEL, prescription.PAISE, now],
+        ).fetchone()["id"]
 
 
 def _photo_problem(data: bytes) -> str:
@@ -595,11 +617,8 @@ def _photo_problem(data: bytes) -> str:
         return "Please choose a photo."
     if len(data) > LARGEST_PHOTO:
         return "That file is too big. Please choose one under 10 MB."
-    kind = prescription.mime_type(data)
-    if kind is None:
-        return "That file cannot be used. Please choose a JPG, PNG or PDF."
-    if kind == "application/pdf" and (pages := prescription.pdf_pages(data)) != 1:
-        return "Please choose a PDF with one page." if pages else "That PDF could not be opened."
+    if prescription.mime_type(data) is None:
+        return "That file cannot be used. Please choose a JPG or PNG photo."
     return ""
 
 

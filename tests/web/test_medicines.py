@@ -8,7 +8,7 @@ import pytest
 from app.contracts import ModelUnavailable, Usage
 from app.models import prescription
 from tests.web.test_login import everything
-from tests.web.test_page import NASTY, Controls
+from tests.web.test_page import NASTY, Controls, count
 
 JPG = b"\xff\xd8\xff\xe0 a picture"
 FOUND = {"name": "Zinctab", "strength": "5 mg", "how_often": "twice a day", "days": "30", "count": ""}
@@ -147,10 +147,9 @@ def test_another_family_and_a_page_from_before_a_switch_save_nothing_to_her(her,
     "data, said",
     [
         (b"", "choose a photo"),
-        (b"GIF89a", "JPG, PNG or PDF"),
+        (b"GIF89a", "JPG or PNG"),
         (JPG + b"x" * 10 * 1024 * 1024, "10 MB"),
-        (b"%PDF-1.4 <</Type /Page>> <</Type /Page>>", "one page"),
-        (b"%PDF-1.4 locked", "could not be opened"),
+        (b"%PDF-1.4", "JPG or PNG"),
     ],
 )
 def test_a_file_we_cannot_use_is_never_sent(her, page, reads, data, said):
@@ -166,6 +165,22 @@ def test_a_photo_that_gives_nothing_says_so(her, page, reads, found, said):
     reads.found = found
     answer = upload(page)
     assert answer.status_code == 400 and said in answer.text and 'name="name"' in answer.text
+
+
+def test_ten_photos_a_day_are_read_and_failed_ones_count(her, page, reads, at):
+    at("2027-01-10 23:50")
+    reads.found = ModelUnavailable("60 s")
+    counted = []
+    reads.files = type("Files", (list,), {"append": lambda _, data: counted.append(count(her, "usage"))})()
+    for _ in range(10):
+        upload(page)
+    assert counted == list(range(1, 11))  # each was written down before it was sent
+    answer = upload(page)
+    assert answer.status_code == 400 and "10 photos were read today" in answer.text
+    assert 'name="name"' in answer.text and len(counted) == 10
+    at("2027-01-11 00:05")  # still the 10th in UTC
+    upload(page)
+    assert len(counted) == 11
 
 
 def test_text_in_the_photo_is_only_text_and_every_control_has_a_name(her, page, reads):

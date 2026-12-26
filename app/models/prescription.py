@@ -4,8 +4,6 @@ What comes back is a stranger's text: it only ever goes into a form that the fam
 """
 
 import json
-import re
-import zlib
 from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
@@ -18,11 +16,10 @@ from app.config import settings
 from app.contracts import ModelUnavailable, Usage
 
 MODEL = "sarvam-vision-v1"
-PAISE_PER_PAGE = 100  # basic mode
+PAISE = 100  # a photo is one page, in basic mode
 PATIENCE, EVERY = 60, 3  # seconds
 SURE = 0.8  # shortcut: our own guess, the docs name no threshold; set it from real photos
-TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png", b"%PDF-": "application/pdf"}
-UNPACKED = 20_000_000  # bytes, in all, while counting the pages of a PDF
+TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}
 FIELDS = {
     "name": ("string", "Medicine or brand name as printed, without the strength. Null if it cannot be read."),
     "strength": ("string", "Strength as printed with its unit, such as 5 mg. Null if not printed."),
@@ -59,22 +56,6 @@ SCHEMA = json.dumps(
 def mime_type(data: bytes) -> str | None:
     """By the content, whatever the file is called. None: not a type we take."""
     return next((kind for start, kind in TYPES.items() if data.startswith(start)), None)
-
-
-def pdf_pages(data: bytes) -> int:
-    """Each page costs money, so they are counted before it is sent. 0: locked or broken."""
-    texts, left = [data], UNPACKED
-    for part in data.split(b"endstream"):
-        head, _, packed = part.partition(b"stream")
-        if b"/ObjStm" in head and left > 0:
-            try:
-                texts.append(zlib.decompressobj().decompress(packed.lstrip(b"\r\n"), left))
-            except zlib.error:
-                continue
-            left -= len(texts[-1])
-    if left <= 0:
-        return 0
-    return sum(len(re.findall(rb"/Type\s*/Page(?![A-Za-z])", text)) for text in texts)
 
 
 def read(data: bytes) -> tuple[list[dict[str, Any]], Usage]:
@@ -120,7 +101,7 @@ def _read(data: bytes) -> tuple[list[dict[str, Any]], Usage]:
         what="read",
         model=MODEL,
         latency_ms=round((monotonic() - started) * 1000),
-        cost_paise=PAISE_PER_PAGE * max(1, results.usage.pages_processed or 0),
+        cost_paise=PAISE,
     )
     return [one for one in medicines if any(one[field] for field in FIELDS)], usage
 

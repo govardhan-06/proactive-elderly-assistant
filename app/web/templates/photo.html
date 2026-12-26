@@ -1,6 +1,6 @@
 <form class="fields" method="post" action="/medicines/photo" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<label for="photo">Photo or PDF of a prescription or a medicine strip<input id="photo" name="photo" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="photo-note"></label>
-<p class="soft" id="photo-note">One page, under 10 MB. Sarvam AI reads it, which can take a minute. We do not keep the photo. You check everything before it is saved.</p>
+<label for="photo">Photo of a prescription or a medicine strip<input id="photo" name="photo" type="file" accept="image/jpeg,image/png" required aria-describedby="photo-note"></label>
+<p class="soft" id="photo-note">JPG or PNG, under 10 MB. Sarvam AI reads the photo, which can take a minute, and may hold it for up to 8 days. We do not keep it. You check everything before it is saved.</p>
 <button>Read the photo</button>
 </form>

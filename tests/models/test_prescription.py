@@ -1,7 +1,6 @@
 """Reading a photo of a prescription, with the real SDK and a made-up Document AI behind it."""
 
 import json
-import zlib
 from functools import partial
 
 import httpx
@@ -113,18 +112,7 @@ def test_nothing_on_the_picture_is_an_empty_list(sarvam, found):
 def test_the_type_is_known_by_the_content():
     assert prescription.mime_type(JPG) == "image/jpeg"
     assert prescription.mime_type(b"\x89PNG\r\n\x1a\n...") == "image/png"
-    assert prescription.mime_type(b"%PDF-1.7 ...") == "application/pdf"
-    assert prescription.mime_type(b"<html>") is None and prescription.mime_type(b"") is None
-
-
-def test_pdf_pages_are_counted_also_inside_packed_objects():
-    page = b"<</Type /Page /Parent 1 0 R>>"
-    plain = b"%PDF-1.4\n1 0 obj <</Type /Pages /Count 2>> endobj\n" + page
-    packed = zlib.compress(page * 2)
-    packed = b"9 0 obj <</Type /ObjStm /Filter /FlateDecode>> stream\r\n" + packed + b"\nendstream"
-    assert prescription.pdf_pages(plain) == 1
-    assert prescription.pdf_pages(plain + packed) == 3
-    assert prescription.pdf_pages(b"%PDF-1.4 /ObjStm stream\nbroken\nendstream") == 0
+    assert prescription.mime_type(b"%PDF-1.7 ...") is None and prescription.mime_type(b"") is None
 
 
 def test_the_schema_uses_only_what_extract_accepts():
