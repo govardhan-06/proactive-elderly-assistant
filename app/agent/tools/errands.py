@@ -357,8 +357,8 @@ def _close(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
 TOOLS = [
     Tool(
         name="start_errand",
-        description="Start one errand: from something she or her family asked for, from a stored supply that"
-        " is running out, or from a reminder that is due.",
+        description="Start one errand: from something the person or their family asked for, from a stored"
+        " supply that is running out, or from a reminder that is due.",
         risk="free",
         rule=_start_rule,
         run=_start,
@@ -381,7 +381,7 @@ TOOLS = [
     ),
     Tool(
         name="close_errand",
-        description="Give up an errand early, when trying again would not help her.",
+        description="Give up an errand early, when trying again would not help.",
         risk="free",
         rule=_close_rule,
         run=_close,

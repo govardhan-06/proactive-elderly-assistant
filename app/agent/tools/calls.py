@@ -175,8 +175,8 @@ def _tell_family(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> Non
 TOOLS = [
     Tool(
         name="ask_elder",
-        description="Ring her about one errand. details: check or complete what she wants. offer: tell her"
-        " what the service offers and ask for her yes or no. The same call tells her any other news.",
+        description="Ring the person about one errand. details: check or complete what they want. offer: tell"
+        " them what the service offers and ask for their yes or no. The same call tells them any other news.",
         risk="free",
         rule=_ask_rule,
         run=_ask,
@@ -190,21 +190,21 @@ TOOLS = [
     ),
     Tool(
         name="commit",
-        description="Ring the service to order, book, cancel or pass on exactly what she said yes to.",
+        description="Ring the service to order, book, cancel or pass on exactly what the person said yes to.",
         risk="commits",
         rule=_commit_rule,
         run=_commit,
     ),
     Tool(
         name="tell_elder",
-        description="Ring her once with every result and answer she has not heard yet.",
+        description="Ring the person once with every result and answer they have not heard yet.",
         risk="free",
         rule=_tell_rule,
         run=_tell,
     ),
     Tool(
         name="tell_family",
-        description="Pass her message on to her family contact.",
+        description="Pass the person's message on to their family contact.",
         risk="shares",
         rule=_family_rule,
         run=_tell_family,

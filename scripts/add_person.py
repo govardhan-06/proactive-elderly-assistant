@@ -1,9 +1,9 @@
-"""Adds a person the assistant looks after, with her family contact and the family's login.
+"""Adds a person the assistant looks after, with their family contact and the family's login.
 
     uv run --env-file .env scripts/add_person.py --name "..." --phone 9876543210 --language Malayalam \\
         --family-name "..." --family-relation son --family-phone 9812345678 --family-login someone
 
-Asks for the family's password. With real calls on, it also tells the incoming line to recognise her.
+Asks for the family's password. With real calls on, it also tells the incoming line to recognise them.
 """
 
 import argparse
@@ -28,16 +28,19 @@ def main(argv: list[str]) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--name", required=True)
+    parser.add_argument("--called", help='what they like to be called, such as "Achan" or "Uncle"')
     parser.add_argument("--phone", required=True)
     parser.add_argument("--language", required=True, choices=LANGUAGES)
     parser.add_argument("--area", help="town or locality; all that a search may use")
-    parser.add_argument("--address", help="given to a service only after her yes")
+    parser.add_argument("--address", help="given to a service only after their yes")
     parser.add_argument("--family-name")
     parser.add_argument("--family-relation")
     parser.add_argument("--family-phone")
     parser.add_argument("--family-language", default="English", choices=LANGUAGES)
     parser.add_argument("--family-login")
     row = vars(parser.parse_args(argv))
+    if len(row["called"] or "") > 40:
+        return _no("--called can have up to 40 characters")
     try:
         row["phone"] = normal_number(row["phone"])
         row["family_phone"] = row["family_phone"] and normal_number(row["family_phone"])
@@ -54,11 +57,11 @@ def main(argv: list[str]) -> int:
     try:
         with db.transaction() as tx:
             person = tx.execute(
-                "insert into people (name, phone, language, area, address, family_name, family_relation,"
-                " family_phone, family_language, family_login, family_password_hash)"
-                " values (%(name)s, %(phone)s, %(language)s, %(area)s, %(address)s, %(family_name)s,"
-                " %(family_relation)s, %(family_phone)s, %(family_language)s, %(family_login)s,"
-                " %(password_hash)s) returning id",
+                "insert into people (name, called, phone, language, area, address, family_name,"
+                " family_relation, family_phone, family_language, family_login, family_password_hash)"
+                " values (%(name)s, %(called)s, %(phone)s, %(language)s, %(area)s, %(address)s,"
+                " %(family_name)s, %(family_relation)s, %(family_phone)s, %(family_language)s,"
+                " %(family_login)s, %(password_hash)s) returning id",
                 row,
             ).fetchone()
     except UniqueViolation:
@@ -68,7 +71,7 @@ def main(argv: list[str]) -> int:
         sent = known_callers.sync()
         print(f"Sent to the incoming line: {sent}.")
     except Exception as error:  # she is added; the worker sends it again every 3 minutes
-        print(f"The incoming line does not know her yet: {type(error).__name__}.", file=sys.stderr)
+        print(f"The incoming line does not know them yet: {type(error).__name__}.", file=sys.stderr)
     return 0
 
 

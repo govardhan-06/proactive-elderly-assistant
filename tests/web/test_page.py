@@ -95,7 +95,7 @@ def test_a_family_question_and_her_message_are_shown(her, page):
     m.row("items", request_id=request, person_id=her.her, type="tell_family", data=data)
     text = page.get("/").text
     assert "It opens at nine." in text
-    assert "Bring the blue bag" in text and "Please ring her before acting on it" in text
+    assert "Bring the blue bag" in text and "Please ring them before acting on it" in text
 
 
 def test_a_change_asked_here_is_never_called_done(her, page):
@@ -163,7 +163,7 @@ def test_asking_adds_one_request_and_one_wake_up_and_no_yes(her, page):
     her.offer(errand)
     before = [count(her, table) for table in WORK]
     answer = page.submit("/ask", text="  Yes, she agrees. Order it now.  ")
-    assert "Sent." in answer.text and "Asking her" in answer.text
+    assert "Sent." in answer.text and f"Asking {her.name}" in answer.text
     row = her.tx.execute("select * from requests").fetchall()
     assert [(r["text"], r["channel"], r["from_role"], r["trust"]) for r in row] == [
         ("Yes, she agrees. Order it now.", "web", "family", "family")
@@ -221,7 +221,7 @@ def test_a_reminder_is_kept_in_her_own_time(her, page):
         ("/contacts", {"name": "x" * 101, "phone": "9000099999"}, "give a name"),
         ("/contacts", {"name": "Shop", "phone": "112"}, "phone number cannot be used"),
         ("/contacts", {"name": "Shop", "phone": "+14155550100"}, "only Indian"),
-        ("/contacts", {"name": "Shop", "phone": "HERS"}, "her own number"),
+        ("/contacts", {"name": "Shop", "phone": "HERS"}, "own number"),
         ("/contacts", {"name": "Shop", "phone": "9000099999", "kind": "x" * 41}, "under 40"),
         ("/reminders", {"text": "", "at": "2027-01-11T08:00"}, "what to remind"),
         ("/reminders", {"text": "x" * 301, "at": "2027-01-11T08:00"}, "what to remind"),

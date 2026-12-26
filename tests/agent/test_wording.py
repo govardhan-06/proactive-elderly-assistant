@@ -134,7 +134,7 @@ def test_a_message_to_family_from_an_unproven_caller_says_so(full, phone):
     item = full.item("tell_family", phone, text="Please ring me tonight")
     brief = said(full, full.call("tell_family", item_id=item))["brief"]
     assert "Please ring me tonight" in brief
-    assert ("came from a call using her number" in brief) is phone
+    assert ("came from a call using Testa Person's number" in brief) is phone
 
 
 # ---- known facts ------------------------------------------------------------------------
