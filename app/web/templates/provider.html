@@ -16,7 +16,7 @@
 {% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
 {% if here == "requests" %}<div data-live id="live">
 {% if provider.blocked_at %}<p class="alert">We have stopped sending you requests after a report from a customer.</p>{% elif waiting %}<div class="said"><p data-news>{{ waiting[0] }}</p>{% if waiting[1] %}<form method="post" action="/provider/hello"><input type="hidden" name="csrf" value="{{ csrf }}"><button id="hello">Ring me now</button></form>{% endif %}</div>{% endif %}
-{% if provider.ratings %}<p class="said">{{ parts.rating(provider) }}</p>{% endif %}
+{% if provider.ratings %}<p class="soft">{{ parts.rating(provider) }}</p>{% endif %}
 {% if requests %}{% set top = requests[0] %}
 <p class="soft">{{ top.state if top.when else "Newest request" }}</p>
 <h2 class="big" data-news>{{ (top.when or top.state) | hide_numbers }}</h2>

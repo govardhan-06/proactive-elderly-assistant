@@ -73,7 +73,7 @@ Run them with `uv run evals/run.py .env OUT_FOLDER held`. Languages tested by vo
 
 ## What it can't do
 
-- **Find phone numbers by itself.** That needs a search provider and its key, and none is connected. Without a number from the person or the family, it asks the family for help.
+- **Ring a place nobody gave it.** It rings numbers from the person or the family, and shops and workers who signed up on the website for that area. If nobody fits, it says so when it rings back.
 - **Pay.** Payment is on delivery or by the family.
 - **Give medical, legal or money advice**, or judge a symptom.
 - **Ring outside India.** It accepts Indian mobile and landline numbers only.

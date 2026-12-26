@@ -13,7 +13,7 @@ import uvicorn
 from psycopg.types.json import Jsonb
 from pydantic import SecretStr
 
-from app import clock, db
+from app import clock, db, providers
 from app.config import settings
 from tests.conftest import TEST_DB, Make, create_database
 from tests.web.conftest import HASH, PASSWORD, Home
@@ -54,7 +54,8 @@ def fill(make: Make) -> None:
         "Milk and rice", kind="grocery", details={"items": "milk, 5 kg rice"}, contact_id=grocer
     )
     her.committed(milk, "confirmed", amount_paise=31200, when_text="this evening")
-    her.close(milk, "done", closed_at=clock.now() - timedelta(hours=3))
+    her.close(milk, "done", closed_at=clock.now() - timedelta(hours=3), stars=4)
+    providers.report(make.tx, her.her, electrician, "He asked for twice the price when he came.")
     visit = her.errand("Book a visit with the eye doctor", kind="appointment", contact="Hill Clinic")
     placing = her.committed(visit, "placing", "booking", call=False)
     her.call("commit", visit, state="active", commitment_id=placing, started_at=clock.now())
