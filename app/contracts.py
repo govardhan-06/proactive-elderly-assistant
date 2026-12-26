@@ -102,6 +102,14 @@ class Evidence(Shape):                     # one redacted line
     english: str
 
 
+class YesUpTo(Shape):                      # "if it is up to Rs 500, just order it": her clear yes, given before anyone was rung
+    kind: OfferKind                        # one of the errand type's `commits`, never message
+    amount_paise: int | None = Field(None, ge=0)  # the most it may cost; an order always has one
+    when_text: str | None = Field(None, max_length=200)  # by when, or which times suit her
+    evidence: Evidence                     # the line where she agreed
+    scores: dict[str, float] = {}
+
+
 class ErrandDraft(Shape):
     kind: str
     goal: str = Field(max_length=300)
@@ -112,6 +120,7 @@ class ErrandDraft(Shape):
     message: bool = False                  # pass something on, rather than ask
     has_personal: bool = False             # needs her yes before anyone hears it
     confirmed: bool = False                # she said yes to "Shall I call X and ask ...?"
+    yes_up_to: YesUpTo | None = None       # only from a call with her; set only when both models agree
     allowed: bool = True                   # False: money transfer, bank account, emergency service
 
 
@@ -187,6 +196,7 @@ class OfferSeen(Shape):
     amount_paise: int | None = Field(None, ge=0)  # an order without one is stored as unclear, not as an offer
     when_text: str | None = None
     exact_match: bool = True
+    is_limit: bool = False                 # ReadInput only: amount_paise is the most she agreed to, not a price
 
 
 class ServiceReply(Shape):                 # ask_service
@@ -209,6 +219,8 @@ class CommitReply(Shape):                  # commit
     result: Literal["confirmed", "refused", "changed", "unclear"]
     new_offer: OfferSeen | None = None
     answer: str | None = None
+    amount_paise: int | None = Field(None, ge=0)  # confirmed: the real total they said
+    when_text: str | None = None           # confirmed: the day or time they said
     evidence: Evidence | None = None
 
 
@@ -220,6 +232,7 @@ class Reading(Shape):
     reaction: Literal["yes", "no", "ignored"] | None = None  # to something we raised ourselves
     details_confirmed: bool = False        # ask_elder about details
     details: dict[str, str] = {}
+    yes_up_to: YesUpTo | None = None       # ask_elder about details: she also agreed to go ahead within a limit
     contact_phone: str | None = None
     service: ServiceReply | None = None
     consent: ConsentRead | None = None
@@ -252,6 +265,7 @@ class ErrandView(Shape):
     offer_text: str | None = None
     offer_amount_paise: int | None = None
     offer_when: str | None = None
+    offer_is_limit: bool = False           # offer_amount_paise is the most she agreed to; no price is known yet
     consent: bool = False
     commitment: str | None = None
     tries: dict[str, int] = {}             # by purpose

@@ -191,7 +191,9 @@ create table offers (  -- never edited; a new price is a new row
   what text not null check (length(what) <= 300),
   amount_paise bigint check (amount_paise >= 0),    -- null: no price was given
   when_text text,
+  is_limit boolean not null default false,  -- her own terms: amount_paise is the most it may cost, conversation_id the call where she said so
   created_at timestamptz not null default now(),
+  check (not is_limit or conversation_id is not null),
   check (kind <> 'order' or amount_paise is not null),  -- an order always has a price
   unique (id, errand_id, contact_id), unique (id, errand_id),
   foreign key (errand_id, person_id) references errands (id, person_id),
@@ -199,7 +201,7 @@ create table offers (  -- never edited; a new price is a new row
   foreign key (conversation_id, person_id) references conversations (id, person_id)
 );
 alter table conversations add foreign key (offer_id, errand_id) references offers (id, errand_id);
-create table consents (  -- only a real yes, only from an ask_elder conversation about this offer
+create table consents (  -- only a real yes: to an offer we asked her about, or to her own limit in the call where she set it
   id bigint generated always as identity primary key,
   offer_id bigint not null unique, errand_id bigint not null, contact_id bigint not null, conversation_id bigint not null,
   shared_fields text[] not null default '{}',
@@ -207,11 +209,13 @@ create table consents (  -- only a real yes, only from an ask_elder conversation
   created_at timestamptz not null,  -- when she said yes, from app/clock.py: a yes grows old
   unique (id, offer_id, errand_id, contact_id),
   foreign key (offer_id, errand_id, contact_id) references offers (id, errand_id, contact_id),
-  foreign key (conversation_id, offer_id) references conversations (id, offer_id)
+  foreign key (conversation_id) references conversations
 );
 create function consent_needs_an_answered_call() returns trigger language plpgsql as $$ begin
-  if not exists (select 1 from conversations where id = new.conversation_id and state = 'ended' and result = 'connected') then
-    raise exception 'consent needs a call that was answered and has ended';
+  if not exists (select 1 from conversations c join offers o on o.id = new.offer_id
+      where c.id = new.conversation_id and c.state = 'ended' and c.result = 'connected'
+        and (c.offer_id = o.id or (o.is_limit and o.conversation_id = c.id and c.purpose in ('inbound','ask_elder','tell_elder')))) then
+    raise exception 'consent needs a call with her about this offer that was answered and has ended';
   end if;
   return new;
 end $$;
@@ -220,6 +224,7 @@ create table commitments (
   id bigint generated always as identity primary key,
   consent_id bigint not null unique, offer_id bigint not null, errand_id bigint not null, contact_id bigint not null,
   status text not null default 'placing' check (status in ('placing','confirmed','refused','superseded','not_placed','unknown')),
+  amount_paise bigint check (amount_paise >= 0), when_text text,  -- what they really confirmed
   evidence jsonb,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
   unique (id, errand_id, contact_id),
