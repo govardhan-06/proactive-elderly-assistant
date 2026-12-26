@@ -46,14 +46,20 @@ class Sarvam:
 
     def choose(self, system: str, user: str, tools: list[Any]) -> tuple[str, dict[str, Any], Usage]:
         """One of the tools, and its arguments."""
-        (name, arguments), usage = self._ask("decide", system, user, tools, lambda *reply: reply)
+        (name, arguments), usage = self._ask("decide", system, user, tools, lambda *reply: reply, 400)
         return name, arguments, usage
 
-    def _ask(self, what: str, system: str, user: str, tools: list[Any], check: Callable) -> tuple[Any, Usage]:
+    def _ask(
+        self, what: str, system: str, user: str, tools: list[Any], check: Callable, max_tokens: int = 2000
+    ) -> tuple[Any, Usage]:
         spent = None
         for temperature in TEMPERATURES:
             llm = self.chat.bind_tools(
-                tools, tool_choice="required", parallel_tool_calls=False, temperature=temperature
+                tools,
+                tool_choice="required",
+                parallel_tool_calls=False,
+                temperature=temperature,
+                max_tokens=max_tokens,
             )
             started = time.monotonic()
             reply = _patiently("105B", llm.invoke, [SystemMessage(system), HumanMessage(user)])

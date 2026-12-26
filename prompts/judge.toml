@@ -15,7 +15,7 @@ withdrawn = 0.3
 details_confirmed = 0.6
 commit_confirmed = 0.7
 wish_confirmed = 0.6
-wish_new = 0.3
+wish_new = 0.1
 advice = 0.7
 
 [purposes]
