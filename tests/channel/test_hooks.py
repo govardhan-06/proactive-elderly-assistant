@@ -105,11 +105,14 @@ def call(live_make):
 
 def test_an_outbound_result_with_its_token_is_saved_once(client, live_make, queued, call):
     for _ in range(3):
-        response = client.post("/hooks/sarvam/outbound/tok", json=payloads.outbound(call["ref"], NUMBER))
+        response = client.post("/hooks/sarvam/outbound/tok", json=payloads.outbound(call["ref"]))
         assert response.status_code == 200
     [row] = rows(live_make)
     assert row["conversation_id"] == call["id"]
     assert queued == [row["id"]]
+
+
+OTHER_LINE = {"channel_type": "v2v", "channel_provider": "exotel", "agent_phone_number": "+918040000009"}
 
 
 @pytest.mark.parametrize(
@@ -118,23 +121,27 @@ def test_an_outbound_result_with_its_token_is_saved_once(client, live_make, queu
         ("wrong", {}),
         ("tok", {"app_id": payloads.CONNECTOR}),
         ("tok", {"app_id": None}),
-        ("tok", {"user_phone_number": "+919000000009"}),
+        ("tok", {"channel_info": OTHER_LINE}),
+        ("tok", {"channel_info": None}),
+        ("tok", {"attempt_id": "another-attempt"}),
     ],
 )
 def test_an_outbound_result_that_does_not_belong_is_refused(client, live_make, queued, call, token, change):
-    payload = payloads.outbound(call["ref"], NUMBER, **change)
+    live_make.tx.execute("update conversations set provider_id = %s", [f"attempt-{call['ref']}"])
+    payload = payloads.outbound(call["ref"], **change)
     assert client.post(f"/hooks/sarvam/outbound/{token}", json=payload).status_code == 401
     assert rows(live_make) == queued == []
 
 
-def test_a_result_is_not_taken_while_the_platform_will_ring_again(client, live_make, call):
-    payload = payloads.not_connected(call["ref"], NUMBER, next_action_status="internal_error_retry")
+def test_a_result_of_a_send_we_never_got_an_answer_to_is_taken(client, live_make, call):
+    live_make.tx.execute("update conversations set state = 'starting', provider_id = null")
+    payload = payloads.outbound(call["ref"], attempt_id="first-seen-here")
     assert client.post("/hooks/sarvam/outbound/tok", json=payload).status_code == 200
-    assert rows(live_make) == []
+    assert len(rows(live_make)) == 1
 
 
 def test_an_unknown_outcome_is_left_to_the_lookup(client, live_make, call):
-    payload = payloads.not_connected(call["ref"], NUMBER, "ringing")
+    payload = payloads.not_connected(call["ref"], "ringing")
     assert client.post("/hooks/sarvam/outbound/tok", json=payload).status_code == 422
     assert rows(live_make) == []
 
@@ -144,7 +151,7 @@ def test_a_broken_queue_does_not_lose_a_delivery(client, live_make, monkeypatch,
         raise ConnectionError
 
     monkeypatch.setattr(tasks.process_inbox, "delay", down)
-    response = client.post("/hooks/sarvam/outbound/tok", json=payloads.outbound(call["ref"], NUMBER))
+    response = client.post("/hooks/sarvam/outbound/tok", json=payloads.outbound(call["ref"]))
     assert response.status_code == 200
     assert len(rows(live_make)) == 1
 
@@ -178,8 +185,8 @@ def test_a_bad_alert_is_refused(client, live_make, headers, body, status):
 
 def test_logs_hold_no_token_and_no_number(client, live_make, call, caplog):
     caplog.set_level(logging.DEBUG)
-    client.post("/hooks/sarvam/outbound/tok-wrong", json=payloads.outbound(call["ref"], NUMBER))
-    client.post("/hooks/sarvam/outbound/tok", json=payloads.not_connected(call["ref"], NUMBER, "ringing"))
+    client.post("/hooks/sarvam/outbound/tok-wrong", json=payloads.outbound(call["ref"]))
+    client.post("/hooks/sarvam/outbound/tok", json=payloads.not_connected(call["ref"], "ringing"))
     record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', None, None)
     record.args = ("1.2.3.4:5", "POST", "/hooks/sarvam/outbound/tok-secret", "1.1", 200)
     access = logging.getLogger("uvicorn.access")

@@ -20,7 +20,7 @@ from app.contracts import Outgoing
 from app.numbers import BadNumber, normal_number
 
 # everything else in a saved payload is replaced: names, numbers, ids and what was said
-KEPT = {"role", "completion_status", "connectivity_status", "next_action_status"}
+KEPT = {"role", "status", "completion_status", "connectivity_status", "next_action_status"}
 KEPT |= {"start_datetime", "end_datetime", "executed_at", "started_at", "ended_at", "result"}
 
 

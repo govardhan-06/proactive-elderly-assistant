@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from app import db, delivery, tasks
 from app.channels import sarvam
 from app.config import settings
+from app.contracts import ConversationResult
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -58,7 +60,7 @@ def inbound(
 ) -> dict:
     _check_signature(body, sarvam_signature, sarvam_timestamp)
     payload = _json(body)
-    result = _read(payload, inbound=True)
+    result = _read(sarvam.read_inbound, payload)
     _save("webhook", f"inbound:{result.interaction_id}", None, payload)
     return {"ok": True}
 
@@ -67,20 +69,26 @@ def inbound(
 def outbound(token: str, body: Body) -> dict:
     with db.transaction() as tx:
         call = tx.execute(
-            "select id, ref::text, purpose, other_number from conversations where token_hash = %s",
+            "select id, ref::text, purpose, other_number, provider_id from conversations"
+            " where token_hash = %s",
             [hashlib.sha256(token.encode()).hexdigest()],
         ).fetchone()
     if call is None:
         raise HTTPException(401)
     payload = _json(body)
     app_id = settings.connector_app_id if call["purpose"] in delivery.TO_SERVICES else settings.elder_app_id
-    number = sarvam.tidy_number(str(payload.get("user_phone_number")))
-    if payload.get("app_id") != app_id or number != call["other_number"]:
+    line = payload.get("channel_info")
+    ours = sarvam.tidy_number(str(line.get("agent_phone_number"))) if isinstance(line, dict) else None
+    attempt_id = call["provider_id"] or payload.get("attempt_id")  # empty until our send was answered
+    if (payload.get("app_id"), ours, payload.get("attempt_id")) != (
+        app_id,
+        settings.sarvam_phone_number,
+        attempt_id,
+    ):
         log.warning("an outbound result does not match its call; it has the fields %s", sorted(payload))
         raise HTTPException(401)
-    _read(payload, inbound=False)
-    if not sarvam.will_ring_again(payload):
-        _save("webhook", f"outbound:{call['ref']}", call["id"], payload)
+    _read(sarvam.read_outbound, payload, call["other_number"])
+    _save("webhook", f"outbound:{call['ref']}", call["id"], payload)
     return {"ok": True}
 
 
@@ -132,9 +140,9 @@ def _json(body: bytes) -> dict:
     return payload
 
 
-def _read(payload: dict, inbound: bool):
+def _read(reader: Callable[..., ConversationResult], payload: dict, *more: str) -> ConversationResult:
     try:
-        return sarvam.read_webhook(payload, inbound)
+        return reader(payload, *more)
     except (ValueError, TypeError, AttributeError, KeyError):  # its message could quote what was said
         log.warning("could not read a call result with the fields %s", sorted(payload))
         raise HTTPException(422) from None

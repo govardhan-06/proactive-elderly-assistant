@@ -9,6 +9,7 @@ import pytest
 
 from app import delivery, results
 from app.agent import wording
+from app.channels import known_callers
 from app.config import settings
 from app.contracts import ConversationResult, SendRefused, SendUncertain
 from app.db import FOREVER
@@ -163,6 +164,77 @@ def test_a_commit_waits_until_her_last_call_is_processed(live_make, commit, fake
     assert len(fake_channel.sent) == 1
 
 
+def her_yes(make, when):
+    """Moves the yes, which can never be edited otherwise."""
+    make.tx.execute("alter table consents disable trigger consents_fixed")
+    make.tx.execute("update consents set created_at = %s", [when])
+    make.tx.execute("alter table consents enable trigger consents_fixed")
+
+
+def commitment(make):
+    return make.tx.execute("select status from commitments").fetchone()["status"]
+
+
+def test_an_old_yes_places_nothing(live_make, commit, fake_channel, morning):
+    her_yes(live_make, morning - timedelta(hours=12))
+    delivery.deliver(commit)
+    assert (get(live_make, commit)["state"], commitment(live_make)) == ("cancelled", "not_placed")
+    assert [(w["reason"], w["conversation_id"]) for w in wakeups(live_make)] == [
+        ("conversation_ended", commit)
+    ]
+    assert fake_channel.sent == []
+
+
+def test_an_old_yes_after_a_long_pause_places_nothing(live_make, commit, fake_channel, at, morning):
+    her_yes(live_make, morning)
+    live_make.tx.execute("update switches set is_on = true")
+    delivery.deliver(commit)
+    live_make.tx.execute("update switches set is_on = false")
+    at(morning + timedelta(days=2))
+    delivery.deliver(commit)
+    assert get(live_make, commit)["state"] == "cancelled" and fake_channel.sent == []
+
+
+def test_a_yes_under_12_hours_old_still_counts(live_make, commit, fake_channel, morning):
+    her_yes(live_make, morning - timedelta(hours=11, minutes=59))
+    delivery.deliver(commit)
+    assert len(fake_channel.sent) == 1
+
+
+def test_an_old_yes_does_not_hide_an_earlier_call_that_may_have_placed_it(
+    live_make, commit, fake_channel, morning
+):
+    row = get(live_make, commit)
+    live_make.commit_call(row["commitment_id"], state="lost", other_number=row["other_number"], **{"try": 2})
+    her_yes(live_make, morning - timedelta(days=1))
+    delivery.deliver(commit)
+    assert (get(live_make, commit)["state"], commitment(live_make)) == ("cancelled", "placing")
+
+
+def test_a_call_of_hers_that_nobody_can_read_never_lets_the_order_out(
+    live_make, commit, fake_channel, monkeypatch, at, morning
+):
+    her_yes(live_make, morning)
+    monkeypatch.setattr(results, "handle_result", lambda *_: 1 / 0)
+    payload = payloads.inbound("+919000000001", "x")
+    inbox_id = take(live_make, "webhook", "inbound:x", None, payload)
+    for minutes in range(0, 14 * 60, 5):
+        at(morning + timedelta(minutes=minutes))
+        delivery.process_inbox(inbox_id)
+        delivery.deliver(commit)
+        if minutes == 20:  # family knows early, and it is still being tried
+            assert len(live_make.tx.execute("select 1 from events where level = 'amber'").fetchall()) == 1
+            assert inbox(live_make)[0]["payload"] is not None
+            assert get(live_make, commit)["state"] == "queued"
+    assert fake_channel.sent == []
+    assert (get(live_make, commit)["state"], commitment(live_make)) == ("cancelled", "not_placed")
+    [row] = inbox(live_make)
+    assert row["processed_at"] and row["payload"] is None
+    assert len(live_make.tx.execute("select 1 from events where level = 'amber'").fetchall()) == 1
+    read = live_make.tx.execute("select read_at from conversations where purpose = 'inbound'").fetchone()
+    assert read["read_at"] is not None
+
+
 def test_someone_elses_unprocessed_call_does_not_hold_a_commit(live_make, commit, fake_channel):
     live_make.row("inbox", source="poll", dedupe_key="inbound:x", payload={"other_number": "+919000099999"})
     delivery.deliver(commit)
@@ -231,16 +303,37 @@ def test_an_uncertain_send_is_looked_up_and_never_repeated(
     assert len(fake_channel.sent) == 1
 
 
-def test_a_lost_call_still_wakes_the_agent_when_it_cannot_be_handled(
-    live_make, call, fake_channel, monkeypatch, at, morning
+def test_a_worker_killed_while_a_lost_call_is_handled(
+    live_make, commit, fake_channel, facts, monkeypatch, at, morning
 ):
-    monkeypatch.setattr(results, "handle_result", lambda *_: 1 / 0)
-    delivery.deliver(call)
-    for minutes in (8, 9, 10):
-        at(morning + timedelta(minutes=minutes))
-        delivery.look_up(call)
-    assert get(live_make, call)["state"] == "lost"
-    assert [w["reason"] for w in wakeups(live_make)] == ["conversation_ended"]
+    with monkeypatch.context() as patch:
+        patch.setattr(results, "handle_result", lambda *_: killed())
+        delivery.deliver(commit)
+        for minutes in (6, 7):
+            at(morning + timedelta(minutes=minutes))
+            delivery.look_up(commit)
+        at(morning + timedelta(minutes=8))
+        with pytest.raises(SystemExit):
+            delivery.look_up(commit)
+    assert get(live_make, commit)["state"] == "lost"
+    [row] = inbox(live_make)
+    assert row["processed_at"] is None
+    at(morning + timedelta(minutes=20))
+    delivery.process_inbox(row["id"])  # the scan
+    assert [conversation_id for conversation_id, _ in facts.results] == [commit]
+
+
+def test_a_real_result_beats_lost_that_was_not_handled_yet(live_make, call, fake_channel, facts):
+    live_make.tx.execute("update conversations set state = 'lost' where id = %s", [call])
+    row = get(live_make, call)
+    lost = take(
+        live_make, "lookup", f"lost:{call}", call, found(row, result="failed").model_dump(mode="json")
+    )
+    delivery.process_inbox(
+        take(live_make, "lookup", f"outbound:{row['ref']}", call, found(row).model_dump(mode="json"))
+    )
+    delivery.process_inbox(lost)
+    assert [result.result for _, result in facts.results] == ["connected"]
 
 
 def test_a_worker_killed_before_sending_never_sends(live_make, call, fake_channel, monkeypatch, at, morning):
@@ -295,6 +388,17 @@ def test_a_lookup_that_breaks_counts_as_one(live_make, call, fake_channel, at, m
 # ---- receiving -----------------------------------------------------------------
 
 
+BOTH = [
+    {"role": "agent", "original": "നമസ്കാരം", "english": "Hello, I am an AI assistant."},
+    {"role": "user", "original": "പറയൂ", "english": "Yes, tell me."},
+]
+
+
+def transcript_is_ready(make, call, fake_channel):
+    row = get(make, call)
+    fake_channel.results[str(row["ref"])] = found(row, turns=BOTH)
+
+
 def take(make, source, key, conversation_id, payload):
     with make.tx.transaction():
         return delivery.receive(make.tx, source, key, conversation_id, payload)
@@ -303,7 +407,8 @@ def take(make, source, key, conversation_id, payload):
 def test_an_outbound_result_ends_the_call_once(live_make, call, fake_channel, facts):
     delivery.deliver(call)
     ref = str(get(live_make, call)["ref"])
-    payload = payloads.outbound(ref, "+919000000001")
+    transcript_is_ready(live_make, call, fake_channel)
+    payload = payloads.outbound(ref)
     ids = [take(live_make, "webhook", f"outbound:{ref}", call, payload) for _ in range(3)]
     assert ids[1:] == [None, None]
     for _ in range(3):
@@ -311,9 +416,10 @@ def test_an_outbound_result_ends_the_call_once(live_make, call, fake_channel, fa
     row = get(live_make, call)
     assert (row["state"], row["result"], float(row["duration_s"])) == ("ended", "connected", 42.5)
     assert row["cost_paise"] == 350 + 2 * 20
-    assert row["interaction_id"] == f"20260329/{ref}"
+    assert row["interaction_id"] == f"20250920/{ref}"
     [(conversation_id, result)] = facts.results
     assert (conversation_id, result.turns[1].english) == (call, "Yes, tell me.")
+    assert result.turns[1].original == "പറയൂ"
     [saved] = inbox(live_make)
     assert saved["payload"] is None and saved["processed_at"] is not None
 
@@ -322,7 +428,7 @@ def test_an_outbound_result_ends_the_call_once(live_make, call, fake_channel, fa
 def test_a_call_that_did_not_connect_costs_nothing(live_make, call, fake_channel, facts, status):
     delivery.deliver(call)
     ref = str(get(live_make, call)["ref"])
-    payload = payloads.not_connected(ref, "+919000000001", status)
+    payload = payloads.not_connected(ref, status)
     delivery.process_inbox(take(live_make, "webhook", f"outbound:{ref}", call, payload))
     row = get(live_make, call)
     assert (row["state"], row["result"], row["cost_paise"]) == ("ended", status, 0)
@@ -332,7 +438,7 @@ def test_a_call_that_did_not_connect_costs_nothing(live_make, call, fake_channel
 def test_a_result_can_come_before_the_answer_to_our_send(live_make, call, fake_channel, facts):
     def answered_at_once():
         ref = str(get(live_make, call)["ref"])
-        payload = payloads.not_connected(ref, "+919000000001")
+        payload = payloads.not_connected(ref)
         delivery.process_inbox(take(live_make, "webhook", f"outbound:{ref}", call, payload))
         return f"attempt-{ref}"
 
@@ -344,7 +450,8 @@ def test_a_result_can_come_before_the_answer_to_our_send(live_make, call, fake_c
 def test_a_late_result_replaces_lost(live_make, call, fake_channel, facts):
     live_make.tx.execute("update conversations set state = 'lost', lookups = 3 where id = %s", [call])
     ref = str(get(live_make, call)["ref"])
-    payload = payloads.outbound(ref, "+919000000001")
+    transcript_is_ready(live_make, call, fake_channel)
+    payload = payloads.outbound(ref)
     delivery.process_inbox(take(live_make, "webhook", f"outbound:{ref}", call, payload))
     assert get(live_make, call)["state"] == "ended" and len(facts.results) == 1
 
@@ -362,18 +469,21 @@ def said(*texts, language="english"):
             [("വേണം", "yes"), ("വേണ്ട", "no, wait")],
         ),
     ],
-    ids=["shorter: ignored", "same length: joined"],
+    ids=["shorter: waits, then English alone", "same length: joined"],
 )
 def test_original_text_never_removes_what_the_webhook_said(
-    live_make, call, fake_channel, facts, looked_up, kept
+    live_make, call, fake_channel, facts, looked_up, kept, at, morning
 ):
     delivery.deliver(call)
     row = get(live_make, call)
     ref = str(row["ref"])
     fake_channel.results[ref] = found(row, turns=looked_up)
     spoken = [{"role": "user", "en_text": text} for text in ("yes", "no, wait")]
-    payload = payloads.outbound(ref, "+919000000001", interaction_transcript=spoken)
-    delivery.process_inbox(take(live_make, "webhook", f"outbound:{ref}", call, payload))
+    payload = payloads.outbound(ref, interaction_transcript=spoken)
+    inbox_id = take(live_make, "webhook", f"outbound:{ref}", call, payload)
+    for minutes in (0, 1, 3):
+        at(morning + timedelta(minutes=minutes))
+        delivery.process_inbox(inbox_id)
     assert [(t.original, t.english) for t in facts.results[0][1].turns] == kept
 
 
@@ -387,6 +497,42 @@ def test_her_incoming_call_is_recorded_with_its_cost(live_make, person, fake_cha
     assert (row["result"], row["cost_paise"]) == ("connected", 700 + 3 * 20)
     assert result.turns[1].original == "എന്റെ ഓർഡർ വേണ്ട."
     assert row["ended_at"] == datetime(2026, 8, 28, 7, 17, 26, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("transcript", [None, []])
+def test_a_connected_call_without_words_waits_for_them(
+    live_make, call, fake_channel, facts, at, morning, transcript
+):
+    delivery.deliver(call)
+    ref = str(get(live_make, call)["ref"])
+    payload = payloads.outbound(ref, interaction_transcript=transcript)
+    inbox_id = take(live_make, "webhook", f"outbound:{ref}", call, payload)
+    delivery.process_inbox(inbox_id)
+    assert facts.results == [] and get(live_make, call)["state"] == "ended"
+    transcript_is_ready(live_make, call, fake_channel)
+    at(morning + timedelta(minutes=1))
+    delivery.process_inbox(inbox_id)
+    assert [turn.original for turn in facts.results[0][1].turns] == ["നമസ്കാരം", "പറയൂ"]
+
+
+def test_a_caller_who_hung_up_at_once_is_not_waited_for(live_make, person, fake_channel, facts):
+    payload = payloads.inbound("+919000000001", "x", duration=2, interaction_transcript=None)
+    delivery.process_inbox(take(live_make, "webhook", "inbound:x", None, payload))
+    assert facts.results[0][1].turns == []
+
+
+def test_a_poll_before_the_words_are_there_leaves_the_call_to_the_webhook(
+    live_make, person, provider, facts, monkeypatch
+):
+    monkeypatch.setattr(known_callers, "sync", lambda: 0)
+    bare = {"original_transcript": [], "translate_transcript": [], "interaction_id": "x"}
+    provider.answers["/elder-app/interactions"] = {
+        "items": [payloads.interaction("x", "+919000000001", **bare)]
+    }
+    delivery.poll_inbound()
+    payload = payloads.inbound("+919000000001", "x")
+    delivery.process_inbox(take(live_make, "webhook", "inbound:x", None, payload))
+    assert [result.turns[1].english for _, result in facts.results] == ["Cancel my order."]
 
 
 def test_an_unknown_caller_has_no_person(live_make, fake_channel, facts):
@@ -446,7 +592,8 @@ def test_a_result_that_cannot_be_handled_is_tried_again_then_reported(
     monkeypatch.setattr(results, "handle_result", broken)
     delivery.deliver(call)
     ref = str(get(live_make, call)["ref"])
-    inbox_id = take(live_make, "webhook", f"outbound:{ref}", call, payloads.outbound(ref, "+919000000001"))
+    transcript_is_ready(live_make, call, fake_channel)
+    inbox_id = take(live_make, "webhook", f"outbound:{ref}", call, payloads.outbound(ref))
     for hour in range(1, 8):
         delivery.process_inbox(inbox_id)
         delivery.process_inbox(inbox_id)  # not again until it is due
@@ -454,28 +601,34 @@ def test_a_result_that_cannot_be_handled_is_tried_again_then_reported(
         at(morning + timedelta(hours=hour))
     [row] = inbox(live_make)
     assert row["processed_at"] and row["payload"] is None and "ValueError" in row["error"]
+    assert get(live_make, call)["read_at"] is not None  # or everything would wait for it for ever
     [event] = live_make.tx.execute("select * from events").fetchall()
     assert (event["level"], event["conversation_id"]) == ("amber", call)
     assert [w["reason"] for w in wakeups(live_make)] == ["conversation_ended"]
     assert "9000000001" not in caplog.text and "9000000001" not in row["error"]
 
 
-def test_the_demo_clock_moves_provider_times_too(live_make, call, fake_channel, facts, monkeypatch):
+def test_the_demo_clock_moves_provider_times_too(live_make, person, fake_channel, facts, monkeypatch):
     monkeypatch.setattr(settings, "clock_offset_hours", 48)
-    delivery.deliver(call)
-    ref = str(get(live_make, call)["ref"])
-    payload = payloads.outbound(ref, "+919000000001")
-    delivery.process_inbox(take(live_make, "webhook", f"outbound:{ref}", call, payload))
-    assert facts.results[0][1].ended_at == datetime(2026, 3, 31, 5, 1, 15, tzinfo=UTC)
+    delivery.process_inbox(
+        take(live_make, "webhook", "inbound:x", None, payloads.inbound("+919000000001", "x"))
+    )
+    assert facts.results[0][1].ended_at == datetime(2026, 8, 30, 7, 17, 26, tzinfo=UTC)
 
 
 def test_the_whole_path_logs_no_number_and_no_token(live_make, call, provider, facts, caplog):
     caplog.set_level(logging.DEBUG)
-    provider.answers["/outbounds"] = {"attempt_id": "a-1"}
+    ref = str(get(live_make, call)["ref"])
+    talk = payloads.interaction(ref, "+919000000001")
+    provider.answers = {
+        "/outbounds": {"attempt_id": "a-1"},
+        "/attempts": {"items": [payloads.attempt(ref, "+919000000001")]},
+        "/interactions": {"items": [talk]},
+    }
     delivery.deliver(call)
     token = json.loads(provider.requests[0].content)["webhook_config"]["url"].rsplit("/", 1)[1]
     ref = str(get(live_make, call)["ref"])
-    payload = payloads.outbound(ref, "+919000000001")
+    payload = payloads.outbound(ref)
     delivery.process_inbox(take(live_make, "webhook", f"outbound:{ref}", call, payload))
     assert get(live_make, call)["state"] == "ended"
     text = "\n".join(record.getMessage() for record in caplog.records)

@@ -117,11 +117,14 @@ class SarvamChannel:
         return [
             _from_analytics(item)
             for item in items
-            if item.get("end_datetime") and str(item.get("is_debug_call")) != "1"
+            if item.get("end_datetime")
+            and str(item.get("is_debug_call")) != "1"
+            and (item.get("original_transcript") or item.get("translate_transcript"))  # else: not ready yet
         ]
 
-    def stream_known_callers(self, users: list[dict[str, Any]]) -> None:
-        """Adds or refreshes callers of the incoming line. Processed later by Sarvam, up to 1000 at a time."""
+    def stream_known_callers(self, users: list[dict[str, Any]]) -> list[str]:
+        """Adds or refreshes callers of the incoming line. Sarvam works through them later: pass what this
+        returns to `known_callers_taken`."""
         response = self.http.get(f"/app-authoring{self.workspace}/deployments", params={"limit": 100})
         lines = [
             line["deployment_id"]
@@ -131,10 +134,23 @@ class SarvamChannel:
         if len(lines) != 1:
             raise RuntimeError(f"expected 1 active incoming line for the elder agent, found {len(lines)}")
         name = f"known callers {datetime.now(UTC):%Y-%m-%d %H-%M-%S}"
-        path = f"/scheduling{self.workspace}/deployments/{lines[0]}/cohorts/stream"
+        path = f"/scheduling{self.workspace}/deployments/{lines[0]}/cohorts"
+        batches = []
         for start in range(0, len(users), 1000):
             body = {"name": f"{name} {start}", "users": users[start : start + 1000]}
-            self.http.post(path, json=body).raise_for_status()
+            response = self.http.post(f"{path}/stream", json=body)
+            batches.append(f"{path}/{response.raise_for_status().json()['cohort_id']}")
+        return batches
+
+    def known_callers_taken(self, batches: list[str]) -> bool | None:
+        """True: every number was accepted. None: still being worked through. False: send them again."""
+        found = [self.http.get(batch).raise_for_status().json() for batch in batches]
+        if any(batch["status"] == "processing" for batch in found):
+            return None
+        return all(
+            batch["status"] == "completed" and not (batch.get("result") or {}).get("rejected_records")
+            for batch in found
+        )
 
     def _list(self, app_id: str, what: str, since: datetime, where: dict, **more: Any) -> list[dict]:
         params = {
@@ -154,42 +170,52 @@ class SarvamChannel:
         return self.http.get(path, params=params).raise_for_status().json()
 
 
-def will_ring_again(item: dict) -> bool:
-    """The platform retries this call by itself, so 'not connected' is not the end of it."""
-    return item.get("connectivity_status") != "connected" and item.get("next_action_status") not in (
-        None,
-        "",
-        "UNKNOWN",
+def read_outbound(payload: dict, number: str) -> ConversationResult:
+    """The documented result of a single call. It does not say which number was rung, nor when. ValueError if
+    the outcome is unclear: a call that may have connected must never look as if it did not."""
+    if payload.get("status") not in RESULTS:
+        raise ValueError("no known status")
+    return ConversationResult(
+        ref=((payload.get("webhook_config") or {}).get("metadata") or {}).get("ref"),
+        provider_id=payload["attempt_id"],
+        interaction_id=payload.get("interaction_id"),
+        other_number=number,
+        result=payload["status"],
+        turns=_webhook_turns(payload),
+        output_variables=_collected(payload.get("final_agent_variables")),
+        duration_s=payload.get("duration") or 0,
     )
 
 
-def read_webhook(payload: dict, inbound: bool) -> ConversationResult:
-    """The documented campaign or inbound payload. ValueError if it is not one, or the outcome is unclear:
-    a call that may have connected must never look as if it did not."""
-    status = "connected" if inbound else payload.get("connectivity_status")
-    if status not in RESULTS:
-        raise ValueError("no known connectivity_status")
-    if not isinstance(payload.get("user_phone_number"), str) or (
-        inbound and not payload.get("interaction_id")
-    ):
+def read_inbound(payload: dict) -> ConversationResult:
+    """The documented result of a call to us. ValueError if it is not one."""
+    if not isinstance(payload.get("user_phone_number"), str) or not payload.get("interaction_id"):
         raise ValueError("no phone number or no interaction id")
     return ConversationResult(
-        ref=None if inbound else (payload.get("metadata") or {}).get("ref"),
-        provider_id=payload.get("attempt_id"),
-        interaction_id=payload.get("interaction_id"),
-        inbound=inbound,
+        interaction_id=payload["interaction_id"],
+        inbound=True,
         other_number=tidy_number(payload["user_phone_number"]),
-        result=status,
-        turns=[
-            Turn(role=ROLES[turn["role"]], original=turn.get("indic_text"), english=turn.get("en_text"))
-            for turn in payload.get("interaction_transcript") or []
-            if turn.get("role") in ROLES
-        ],
+        result="connected",
+        turns=_webhook_turns(payload),
         output_variables=payload.get("output_agent_variables") or {},
         duration_s=payload.get("duration") or 0,
         started_at=payload.get("start_datetime"),
         ended_at=payload.get("end_datetime"),
     )
+
+
+def _webhook_turns(payload: dict) -> list[Turn]:
+    return [
+        Turn(role=ROLES[turn["role"]], original=turn.get("indic_text"), english=turn.get("en_text"))
+        for turn in payload.get("interaction_transcript") or []
+        if turn.get("role") in ROLES
+    ]
+
+
+def _collected(variables: dict | None) -> dict:
+    """Without the ones we sent."""
+    sent = (*VOICE_VARIABLES, *KNOWN_CALLER_VARIABLES)
+    return {name: value for name, value in (variables or {}).items() if name not in sent}
 
 
 def join_turns(turns: list[Turn], more: list[Turn]) -> list[Turn]:
@@ -215,7 +241,8 @@ def _is_final(item: dict) -> bool:
     status = item.get("connectivity_status")
     if status == "connected":
         return bool(item.get("end_datetime") and item.get("interaction_id"))
-    return status in RESULTS and not will_ring_again(item)
+    # otherwise the platform rings again by itself, so "not connected" is not the end of it
+    return status in RESULTS and item.get("next_action_status") in (None, "", "UNKNOWN")
 
 
 def _from_analytics(item: dict, ref: str | None = None) -> ConversationResult:
@@ -223,7 +250,6 @@ def _from_analytics(item: dict, ref: str | None = None) -> ConversationResult:
         Turn(role=ROLES[t["role"]], original=t["text"]) for t in item.get("original_transcript") or []
     ]
     english = [Turn(role=ROLES[t["role"]], english=t["text"]) for t in item.get("translate_transcript") or []]
-    sent = (*VOICE_VARIABLES, *KNOWN_CALLER_VARIABLES)
     return ConversationResult(
         ref=ref,
         provider_id=item.get("attempt_id") if ref else None,
@@ -232,7 +258,7 @@ def _from_analytics(item: dict, ref: str | None = None) -> ConversationResult:
         other_number=tidy_number(item.get("user_contact") or ""),
         result=item.get("connectivity_status") if ref else "connected",
         turns=join_turns(original, english),
-        output_variables={k: v for k, v in (item.get("agent_variables") or {}).items() if k not in sent},
+        output_variables=_collected(item.get("agent_variables")),
         duration_s=item.get("duration_in_seconds") or 0,
         started_at=_utc(item.get("start_datetime")),
         ended_at=_utc(item.get("end_datetime")),
