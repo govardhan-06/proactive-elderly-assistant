@@ -20,7 +20,7 @@
 <dl class="facts"><div><dt>For</dt><dd>{{ top.who }}</dd></div><div><dt>What</dt><dd>{{ top.what | hide_numbers }}</dd></div>{% if top.price %}<div><dt>You said</dt><dd>{{ top.price }}</dd></div>{% endif %}</dl>
 {% if top.address %}<p class="said">{{ top.address }}</p>{% endif %}
 {% if requests | length > 1 %}<h2>Before that</h2><ul class="rows">
-{% for r in requests[1:] %}<li><div><b>{{ r.what | hide_numbers }}</b><p class="soft">{{ r.who }}{% if r.address %}, {{ r.address }}{% endif %}. {{ r.at }}{% if r.when %}. For {{ r.when | hide_numbers }}{% endif %}</p></div><span class="tag{% if r.placed %} ok{% endif %}">{{ r.state }}{% if r.price %}, {{ r.price }}{% endif %}</span></li>
+{% for r in requests[1:] %}<li><div><b>{{ r.what | hide_numbers }}</b><p class="soft">{{ r.who }}{% if r.address %}, {{ r.address }}{% endif %}. {{ r.at }}{% if r.when %}. {{ r.when | hide_numbers }}{% endif %}</p></div><span class="tag{% if r.placed %} ok{% endif %}">{{ r.state }}{% if r.price %}, {{ r.price }}{% endif %}</span></li>
 {% endfor %}</ul>{% endif %}
 {% else %}<h2 class="big">No requests yet</h2><p class="soft">{{ for_services }} rings you when somebody nearby needs you. Each request then shows up here.</p>{% endif %}
 </div>

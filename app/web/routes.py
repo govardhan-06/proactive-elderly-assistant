@@ -54,7 +54,12 @@ TOO_FAST = "Too many tries. Please wait {} seconds and try again."
 
 router = APIRouter()
 templates = Jinja2Templates(FOLDER / "templates")
-templates.env.filters |= {"hide_numbers": words.hide_numbers, "mask": words.mask, "readable": words.readable}
+templates.env.filters |= {
+    "hide_numbers": words.hide_numbers,
+    "mask": words.mask,
+    "readable": words.readable,
+    "capital": words.capital,
+}
 templates.env.globals |= {
     "brand": words.NAME,
     "brand_local": words.NAME_LOCAL,

@@ -126,7 +126,7 @@ def test_a_provider_sees_only_its_own_requests_and_no_name_before_it_is_placed(s
     assert "No requests yet" in shop.get("/provider").text  # found, and not rung
     anna.call("ask_service", errand, state="active", started_at=clock.now())
     text = shop.get("/provider").text
-    assert "mend the fan" in text and "Somebody in Kochi" in text and "Hari is asking you" in text
+    assert "Mend the fan" in text and "Somebody in Kochi" in text and "Hari is asking you" in text
     assert "Anna" not in text and "Rose" not in text and "secret" not in text
     anna.committed(errand, "confirmed", "booking", amount_paise=30000, when_text="Monday at 10")
     text = shop.get("/provider").text

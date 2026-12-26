@@ -3,14 +3,14 @@
 <div data-live id="live">
 <h2>Places they use</h2>
 {% if used %}<ul class="rows">
-{% for c in used %}<li><div><b>{{ c.name | hide_numbers }}</b><p class="soft">{{ kinds.get(c.kind, c.kind) | hide_numbers }}. {{ "Used once" if c.times == 1 else "Used %d times" % c.times if c.times else "Rung before" }}</p></div><span class="tag ok">Used first</span></li>
+{% for c in used %}<li><div><b>{{ c.name | hide_numbers }}</b><p class="soft">{% if c.kind != "other" %}{{ kinds.get(c.kind, c.kind) | capital | hide_numbers }}. {% endif %}{{ "Used once" if c.times == 1 else "Used %d times" % c.times if c.times else "Rung before" }}</p></div><span class="tag ok">Used first</span></li>
 {% endfor %}</ul>{% else %}<p class="soft">None yet. They show up here after the first request.</p>{% endif %}
 <h2>{{ "Also near " if used else "Near " }}{{ area or person }}</h2>
 {% if near %}<ul class="rows">
 {% for p in near %}<li><div><b>{{ p.name | hide_numbers }}</b><p class="soft">{{ kinds[p.kind] }}{% if p.hours %}. {{ p.hours | hide_numbers }}{% endif %}</p></div></li>
 {% endfor %}</ul>{% else %}<p class="soft">Nobody {{ "else " if used }}has joined here yet. You can add numbers of your own below.</p>{% endif %}
 {% if own %}<h2>Numbers of your own</h2><ul class="rows">
-{% for c in own %}<li><div><b>{{ c.name | hide_numbers }}</b><p class="soft">{{ kinds.get(c.kind, c.kind) | hide_numbers }}, {{ c.phone | mask }}</p></div></li>
+{% for c in own %}<li><div><b>{{ c.name | hide_numbers }}</b><p class="soft">{% if c.kind != "other" %}{{ kinds.get(c.kind, c.kind) | capital | hide_numbers }}, {% endif %}{{ c.phone | mask }}</p></div></li>
 {% endfor %}</ul>{% endif %}
 </div>
 <h2>Add a number of our own</h2>

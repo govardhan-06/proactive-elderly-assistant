@@ -71,7 +71,7 @@ def test_everybody_signs_up_and_the_electrician_is_booked(town):
     assert [out.to_number for out in town.calls] == [HER, f"+91{ELECTRICIAN}", HER]
     assert "Biju Electricals" in town.brief("tell_elder") and "10:30" in town.brief("tell_elder")
     for seen in (electrician.get("/provider").text, family.get("/history").text):
-        assert "Booked" in seen and "tomorrow at 10:30" in seen and "₹300" in seen
+        assert "Booked" in seen and "omorrow at 10:30" in seen and "₹300" in seen
     assert "Gopalan Nair" in electrician.get("/provider").text
     assert "Rose Villa, Chittoor Road, Kochi" in electrician.get("/provider").text
     assert "Biju Electricals" in family.get("/history").text

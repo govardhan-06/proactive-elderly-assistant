@@ -70,7 +70,7 @@ class Home:
         self.tx.execute("update errands set wants = %s where id = %s", [kind, errand])
         contact = self.one("select contact_id from errands where id = %s", errand)
         ids = {"person_id": self.her, "errand_id": errand, "contact_id": contact}
-        asked = self.heard("inbound")
+        asked = self.heard("inbound", other_number=self.phone)
         commitment = self.make.row("commitments", **ids, asked_in=asked, kind=kind, status=status, **columns)
         if call:
             self.heard("commit", errand, reading, commitment_id=commitment)

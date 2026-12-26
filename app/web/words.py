@@ -236,7 +236,7 @@ def _steps(e: ErrandFacts) -> list[tuple[str, str]]:
     """The dots. The third is named "Ordered" or "Booked" only once that is confirmed."""
     confirmed = e.commitment == "confirmed"
     act = {"order": "Order", "booking": "Booking", "cancellation": "Cancelling", "message": "Message"}
-    asked = bool(e.outcome) or (e.confirmed and not e.missing)
+    asked = bool(e.outcome or e.commitment) or (e.confirmed and not e.missing)
     steps = [("Asked", asked), ("Found someone", e.contact_id is not None)]
     if e.wants:
         steps.append((DONE[e.wants] if confirmed else act[e.wants], confirmed))
@@ -251,6 +251,10 @@ def _steps(e: ErrandFacts) -> list[tuple[str, str]]:
     else:
         told = "now" if reached else ""
     return [*drawn, ("Told", told)]
+
+
+def capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def provider_state(commitment: str | None, kind: str | None, outcome: str | None) -> str:

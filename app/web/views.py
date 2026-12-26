@@ -518,11 +518,12 @@ def _provider_request(row: dict, now: datetime) -> dict[str, Any]:
     placed = row["status"] == "confirmed"
     asked = request_text(errand_types.load()[row["kind"]], row["details"])
     return {
-        "what": "; ".join(part.split(": ", 1)[-1] for part in asked.split("; ")) or "A question",
+        "what": words.capital("; ".join(part.split(": ", 1)[-1] for part in asked.split("; ")))
+        or "A question",
         "who": row["name"] if placed else f"Somebody in {row['area']}",
         "address": ", ".join(filter(None, [row["address"], row["area"]])) if placed else None,
         "price": rupees(row["amount_paise"]) if placed and row["amount_paise"] is not None else None,
-        "when": row["when_text"] if placed else None,
+        "when": words.capital(row["when_text"] or "") if placed else None,
         "state": words.provider_state(row["status"], row["placed_as"], row["outcome"]),
         "placed": placed,
         "at": when(row["at"].astimezone(OPERATOR_TIME), now),

@@ -33,11 +33,14 @@ def fill(make: Make) -> None:
         ("City Pharmacy", "pharmacy"),
     ]
     where = {"areas": "Kochi, Aluva", "hours": "9 to 7", "password_hash": HASH}
-    ids = [make.row("providers", name=n, kind=k, phone=make.phone(), **where) for n, k in shops]
-    electrician, grocer = (
-        make.contact(her.her, name=n, kind=k, source="provider", provider_id=i, used_at=clock.now())
-        for (n, k), i in zip(shops[:2], ids[:2], strict=True)
-    )
+    contacts = []
+    for name, kind in shops:
+        named = {"name": name, "kind": kind, "phone": make.phone()}
+        provider = make.row("providers", **named, **where)
+        if kind != "pharmacy":
+            known = {"source": "provider", "provider_id": provider, "used_at": clock.now()}
+            contacts.append(make.contact(her.her, **named, **known))
+    electrician, grocer = contacts
     fan = her.errand(
         "Fan not working, electrician", details={"request": "the fan is not turning"}, contact_id=electrician
     )
@@ -59,6 +62,7 @@ def fill(make: Make) -> None:
     her.heard("ask_service", hours, {"service": {"result": "answer"}}, **ago(1500))
     her.close(hours, "answered", answer="It opens at nine.", closed_at=clock.now() - timedelta(days=1))
     make.item(her.her, "question", data={"type": "question", "text": "Is Monday a holiday?"})
+    make.tx.execute("update requests set text = 'Is Monday a holiday?'")
     tomorrow = clock.now() + timedelta(days=1)
     make.row(
         "reminders",
