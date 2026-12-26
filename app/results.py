@@ -472,6 +472,9 @@ def _usable(offer: OfferSeen | None, kind: ErrandType | None) -> bool:
 def _checked_reply(reading: Reading, kind: ErrandType | None) -> Reading:
     """The agent goes by the stored result, so what cannot be offered to her is not stored as an offer."""
     reply = reading.service
+    only_buys = kind is not None and kind.commits == ["order"]
+    if reply and reply.result == "answer" and only_buys:  # "I'd have to look" settles nothing: ask again
+        return reading.model_copy(update={"service": reply.model_copy(update={"result": "unclear"})})
     if reply is None or reply.result != "offer" or _usable(reply.offer, kind):
         return reading
     changes: dict[str, Any] = {"result": "unclear"}

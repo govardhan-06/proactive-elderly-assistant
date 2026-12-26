@@ -57,6 +57,17 @@ def test_an_errand_of_each_kind_is_asked_agreed_placed_and_told(story, kind, off
     assert "Rs 480" in story.brief("tell_elder")
 
 
+def test_a_shop_that_says_it_would_have_to_look_is_asked_again(story):
+    story.asks(errand(contact=story.contact("Shop")))
+    story.answers_with("ask_service", service=ServiceReply(result="answer", answer="Maybe, I must look"))
+    story.answers_with("ask_service", service=offer())
+    story.answers_with("ask_offer", consent=yes())
+    story.answers_with("commit", commit=DONE)
+    story.answers_with("tell_elder", heard=True)
+    story.settle()
+    assert outcomes(story) == ["done"]
+
+
 def test_a_message_to_a_driver_is_passed_on_after_her_yes_to_its_words(story):
     message = {"request": "come at 5 tomorrow"}
     story.asks(errand("general", story.contact("Driver"), message=True, details=message))
