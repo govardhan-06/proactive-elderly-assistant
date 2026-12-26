@@ -18,6 +18,7 @@ from app.contracts import AgentState, ErrandView, Item, Purpose, Shape, Verdict
 from app.db import FOREVER, Tx
 
 YES_LASTS = timedelta(hours=12)
+YES_TOO_OLD = "her yes is too old"  # conversations.cancel_reason, written by delivery
 RETRY_GAP = timedelta(minutes=5)
 BUSY_GAP = timedelta(minutes=2)
 TOLD_ALREADY = ("declined", "not_approved", "cancelled")  # she said so herself
@@ -276,6 +277,11 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         [errand_id],
     ).fetchone()
 
+    if commitment and commitment["status"] == "not_placed" and _yes_was_too_old(tx, commitment["id"]):
+        # delivery stopped the order before anybody was rung: ask again from the start
+        if offer and offer["id"] == commitment["offer_id"]:
+            offer = None
+        commitment = None
     if offer:
         used = commitment and commitment["offer_id"] == offer["id"]
         # a yes nobody used runs out, and its offer with it: there is one consent per offer
@@ -399,6 +405,16 @@ def address_parts(person: dict) -> list[str]:
 def _aware(moment: datetime, tz: tzinfo) -> datetime:
     """A model may leave the timezone out; it means hers."""
     return moment if moment.tzinfo else moment.replace(tzinfo=tz)
+
+
+def _yes_was_too_old(tx: Tx, commitment_id: int) -> bool:
+    return bool(
+        tx.execute(
+            "select 1 from conversations where commitment_id = %s and state = 'cancelled'"
+            " and cancel_reason = %s",
+            [commitment_id, YES_TOO_OLD],
+        ).fetchone()
+    )
 
 
 def _service_result(call: dict) -> str | None:
