@@ -1,6 +1,6 @@
 """Places one real call to one of your own test phones, waits for the result and prints it.
 
-Needs DIAL_MODE=test_phones, the number in TEST_PHONES, and a person with that number (signed up on the website).
+Needs DIAL_MODE=test_phones, the number in TEST_PHONES, and a person who signed up with it.
 It goes through the same checks as every call. The result arrives through the web app and worker if they run
 at PUBLIC_URL, otherwise it is looked up a few minutes after the longest possible call.
 
