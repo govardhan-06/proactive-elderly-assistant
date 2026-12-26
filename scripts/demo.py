@@ -175,7 +175,12 @@ class World:
         script = (
             found[1] if found else {"ask_details": she_is_asked(YES), "tell_elder": she_is_told}.get(about)
         )
-        lines = script(said) if script else []
+        try:
+            lines = script(said) if script else []
+        except ValueError as error:  # another kind of call than the one this answer was written for
+            self.show(f"    !! {error}")
+            self.surprises.append(about)
+            script, lines = None, []
         title = f"WE RING {said['speaking_to']} ({about.replace('_', ' ')})" + (
             "" if script else ": nobody answers"
         )
