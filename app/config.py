@@ -3,18 +3,22 @@
 from datetime import time
 from typing import Literal
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.numbers import BadNumber, normal_number
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_ignore_empty=True, extra="ignore", hide_input_in_errors=True)
+    model_config = SettingsConfigDict(
+        env_ignore_empty=True, extra="ignore", hide_input_in_errors=True, validate_assignment=True
+    )
 
     database_url: str = "postgresql://assistant:assistant@localhost:5433/assistant"
     redis_url: str = "redis://localhost:6380/0"
 
     dial_mode: Literal["fake", "test_phones", "open"] = "fake"
-    test_phones: str = ""  # comma-separated
+    test_phones: str = ""  # comma-separated; kept as +91 numbers
     max_calls_per_person_per_day: int = 30
     max_calls_per_errand: int = 10  # the last one is kept for telling her
     max_spend_rs_per_person_per_day: int = 300
@@ -52,6 +56,14 @@ class Settings(BaseSettings):
         if time.fromisoformat(start.strip()) >= time.fromisoformat(end.strip()):
             raise ValueError("CALL_HOURS must look like 08:00-21:00 and end after it starts")
         return value
+
+    @field_validator("sarvam_phone_number", "test_phones")
+    @classmethod
+    def _phones_are_real(cls, value: str, info: ValidationInfo) -> str:
+        try:
+            return ",".join(normal_number(phone) for phone in value.split(",") if phone.strip())
+        except BadNumber as error:
+            raise ValueError(f"{info.field_name.upper()}: {error}") from None
 
     @model_validator(mode="after")
     def _real_clock_for_real_calls(self):

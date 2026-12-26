@@ -168,6 +168,27 @@ def test_cancel_closes_at_once_when_nothing_was_committed(tx, her, errand, get, 
     assert rows("events") == []
 
 
+@pytest.mark.parametrize("act", ["cancel", "restart"])
+def test_what_else_a_cancelled_call_was_carrying_is_not_lost(tx, make, her, errand, rows, now, act):
+    call = make.conversation(her, "ask_elder", errand_id=errand.id)
+    make.row("topics", conversation_id=call, person_id=her, errand_id=errand.id)  # its own: nothing is lost
+    another = make.errand(her)
+    if act == "cancel":
+        make.row("topics", conversation_id=call, person_id=her, errand_id=another)
+        assert actions.cancel_errand(tx, her, errand.id)
+    else:
+        make.row("topics", conversation_id=call, person_id=her, item_id=make.item(her, "question"))
+        assert actions.restart_errand(tx, her, errand.id, {}, None)
+    assert [w["due_at"] for w in rows("wakeups") if w["reason"] == "deferred"] == [now]
+
+
+def test_a_cancelled_call_with_nothing_else_wakes_nobody(tx, make, her, errand, rows):
+    call = make.conversation(her, "ask_elder", errand_id=errand.id)
+    make.row("topics", conversation_id=call, person_id=her, errand_id=errand.id)
+    assert actions.cancel_errand(tx, her, errand.id)
+    assert not [w for w in rows("wakeups") if w["reason"] == "deferred"]
+
+
 def test_restart_opens_an_unconfirmed_copy(tx, make, her, errand, get, rows):
     change = make.item(her, "change")
     new = actions.restart_errand(tx, her, errand.id, {"quantity": "20"}, change)
@@ -263,6 +284,45 @@ def test_a_closed_errand_is_left_alone(tx, her, errand, get):
     assert get("errands", errand.id)["outcome"] == "declined"
     with pytest.raises(ValueError):
         actions.restart_errand(tx, her, errand.id, {}, None)
+
+
+def test_the_old_commitment_cannot_be_used_for_the_restarted_errand(tx, make, her, errand):
+    commitment = make.commitment(errand.id, errand.contact)
+    new = actions.restart_errand(tx, her, errand.id, {}, None)
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        make.commit_call(commitment, errand_id=new)
+
+
+OTHERS = {
+    "event about their errand": lambda tx, her, x: actions.record_event(
+        tx, her, "k", "t", errand_id=x["errand"]
+    ),
+    "event about their call": lambda tx, her, x: actions.record_event(
+        tx, her, "k", "t", conversation_id=x["call"]
+    ),
+    "request from their call": lambda tx, her, x: actions.submit_request(
+        tx, her, "t", channel="phone", from_role="person", trust="verified", conversation_id=x["call"]
+    ),
+    "memory from their call": lambda tx, her, x: actions.add_memory(
+        tx,
+        her,
+        MemoryDraft(kind="fact", key="k", value="v"),
+        source="conversation",
+        source_conversation_id=x["call"],
+    ),
+    "memory about their contact": lambda tx, her, x: actions.add_memory(
+        tx, her, MemoryDraft(kind="fact", key="k", value="v"), source="family", contact_id=x["contact"]
+    ),
+}
+
+
+@pytest.mark.parametrize("act", OTHERS.values(), ids=OTHERS)
+def test_another_persons_rows_cannot_be_referred_to(tx, make, her, act):
+    other = make.person()
+    call = make.conversation(other, "inbound", state="ended", result="connected")
+    theirs = {"errand": make.errand(other), "call": call, "contact": make.contact(other)}
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        act(tx, her, theirs)
 
 
 def test_the_item_of_another_person_cannot_restart_an_errand(tx, make, her, errand):
