@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from app import actions, clock, db, errand_types, guard, models, state
+from app import actions, clock, db, errand_types, guard, models, schedules, state
 from app.contracts import (
     ConversationResult,
     ErrandDraft,
@@ -63,6 +63,7 @@ def handle_result(conversation_id: int, result: ConversationResult) -> None:
             _connected(tx, conv, person_id, result.turns, reading)
         else:
             _not_connected(tx, conv)
+    schedules.scan_soon()
 
 
 def handle_alert(inbox_id: int) -> None:
@@ -89,6 +90,7 @@ def handle_alert(inbox_id: int) -> None:
             db.lock_person(tx, person_id)
         since = clock.now() - LONGEST_CALL
         _red_alert(tx, payload["kind"], person_id, number, since, conv, with_her=with_her)
+    schedules.scan_soon()
 
 
 # ---- before and during the judging -------------------------------------------------
@@ -406,7 +408,9 @@ def _red_alert(
         level="red",
         errand_id=conv and conv["errand_id"],
         conversation_id=conv and conv["id"],
-        evidence=(evidence or {}) | ({} if conv else {"number": number}),
+        evidence=(evidence or {})
+        | {"stranger": not with_her and (conv is None or conv["purpose"] == "inbound")}
+        | ({} if conv else {"number": number}),
     )
 
 

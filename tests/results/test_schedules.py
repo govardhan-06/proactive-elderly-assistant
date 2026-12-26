@@ -188,7 +188,8 @@ def test_after_three_tries_family_is_told(day, answers):
     day.go("2027-01-10 15:00")
     assert len(day.rung) == 3
     [alert] = day.desk.events("reminder_missed")
-    assert alert["level"] == "amber" and "Take the walk" in alert["text"]
+    assert alert["level"] == "amber" and alert["evidence"] == {"reminder": "Take the walk"}
+    assert "Take the walk" not in alert["text"]  # the agent reads the text as our own words
     assert day.desk.one("select active from reminders")["active"] is False
 
 
@@ -196,7 +197,8 @@ def test_the_next_firing_records_the_unheard_one_as_missed(day):
     remind(day, "2027-01-10 11:30", repeat="daily")
     actions.pause(day.tx, day.desk.her)
     day.go("2027-01-11 11:30", timedelta(minutes=10))
-    assert len(day.desk.events("reminder_missed")) == 1
+    [missed] = day.desk.events("reminder_missed")
+    assert missed["evidence"] == {"reminder": "Take the walk"} and "Take the walk" not in missed["text"]
     assert day.desk.one("select pending_since from reminders")["pending_since"] == clock.now()
 
 
@@ -264,6 +266,69 @@ def test_family_that_heard_it_is_not_rung_again(day):
     day.answers = ["no_answer", "heard"]
     day.go("2027-01-10 13:00")
     assert len(day.times("tell_family")) == 2
+
+
+def stranger_rings(day, number="+919111111111", live=False, **said):
+    """Somebody who is not her names her."""
+    if live:  # raised during the call, by a number that is only in her contacts
+        number = day.desk.one("select phone from contacts")["phone"]
+        kind = "emergency" if said.get("emergency") else "fraud"
+        payload = {"kind": kind, "number": number}
+        inbox = day.desk.make.row("inbox", source="alert", dedupe_key=str(uuid4()), payload=payload)
+        results.handle_alert(inbox)
+    call = day.desk.call("inbound", person_id=None, other_number=number)
+    day.desk.finish(call, reading(caller_claims="about Kamala Nair", **said))
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("said", [{"emergency": True}, {"fraud": "yes"}])
+def test_a_stranger_can_make_family_ring_once_a_day(day, said, live):
+    for _ in range(4):
+        stranger_rings(day, live=live, **said)
+        day.go(clock.now() + timedelta(minutes=20))
+    assert len(day.times("tell_family")) == 1
+    assert len(day.desk.events("emergency", "fraud")) == 4  # all on the page
+    day.go("2027-01-11 12:30", timedelta(minutes=10))
+    stranger_rings(day, live=live, **said)
+    day.go(clock.now() + timedelta(minutes=20))
+    assert len(day.times("tell_family")) == 2
+
+
+def test_alerts_of_one_kind_share_one_call(day):
+    for _ in range(3):
+        actions.record_event(day.tx, day.desk.her, "fraud", "t", level="red")
+    day.answers = ["heard"]
+    day.go("2027-01-10 12:00")
+    assert len(day.times("tell_family")) == 1
+
+
+def test_strangers_never_hold_up_her_own_emergency(day):
+    stranger_rings(day, emergency=True)
+    stranger_rings(day, fraud="yes", number="+919111111112")
+    day.go("2027-01-10 11:10")  # both have had their one ring
+    assert len(day.times("tell_family")) == 2
+    day.desk.finish(day.desk.call("inbound"), reading(emergency=True))
+    day.go("2027-01-10 12:00")
+    assert len(day.times("tell_family")) == 5
+    day.desk.finish(day.desk.call("inbound"), reading(emergency=True))  # and again, later
+    day.go("2027-01-10 13:00")
+    assert len(day.times("tell_family")) == 8
+
+
+def test_her_own_emergency_goes_first_even_when_a_strangers_call_is_queued(day):
+    day.answering = False
+    stranger_rings(day, emergency=True)
+    day.scan()
+    day.desk.finish(day.desk.call("inbound"), reading(emergency=True))
+    day.scan()
+    rows = day.tx.execute(
+        "select state, event_id from conversations where purpose = 'tell_family' order by id"
+    ).fetchall()
+    first, hers = day.desk.events("emergency")
+    assert [(r["state"], r["event_id"]) for r in rows] == [("cancelled", first["id"]), ("queued", hers["id"])]
+    day.answering = True
+    day.go("2027-01-10 12:00")
+    assert len(day.times("tell_family")) == 4  # three for her, then the stranger's one
 
 
 @pytest.mark.parametrize("kind, level", [("leak", "red"), ("stopped_unsure", "amber")])

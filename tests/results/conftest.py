@@ -1,6 +1,6 @@
 import pytest
 
-from app import clock, results
+from app import clock, results, tasks
 from app.contracts import ConsentRead, ConversationResult, Evidence, OfferSeen, Reading, Safety, Turn
 
 SAID = Evidence(original="അതെ", english="Yes")
@@ -99,6 +99,14 @@ class Desk:
 @pytest.fixture(autouse=True)
 def morning(at):
     return at("2027-01-10 11:00")
+
+
+@pytest.fixture(autouse=True)
+def scans(monkeypatch):
+    """Scans asked for right after a call, instead of sending them to the shared Redis."""
+    asked = []
+    monkeypatch.setattr(tasks.scan, "apply_async", lambda **options: asked.append(options))
+    return asked
 
 
 @pytest.fixture

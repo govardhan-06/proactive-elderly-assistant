@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from app import db, results, state
+from app import db, results, state, tasks
 from app.contracts import (
     Change,
     CommitReply,
@@ -504,3 +504,27 @@ def test_the_same_result_three_times_is_one_set_of_facts(desk):
 def test_a_call_that_is_still_going_is_refused(desk):
     with pytest.raises(ValueError):
         desk.finish(desk.call("tell_elder", result=None, state="active"))
+
+
+# ---- what comes next does not wait for the clock
+
+
+def test_a_scan_is_asked_for_once_the_facts_are_saved(desk, scans, monkeypatch):
+    saved = []
+    monkeypatch.setattr(tasks.scan, "apply_async", lambda **options: saved.append(desk.count("wakeups")))
+    call = desk.call("tell_elder")
+    desk.finish(call, reading())
+    desk.finish(call)  # nothing new
+    assert saved == [1]
+    inbox = desk.make.row("inbox", source="alert", dedupe_key="a", payload={"kind": "emergency"})
+    results.handle_alert(inbox)
+    assert len(saved) == 2
+
+
+def test_a_queue_that_is_down_does_not_undo_or_fail_the_result(desk, monkeypatch):
+    def down(**options):
+        raise ConnectionError
+
+    monkeypatch.setattr(tasks.scan, "apply_async", down)
+    desk.finish(desk.call("tell_elder"), reading())
+    assert desk.count("wakeups") == 1

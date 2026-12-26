@@ -38,6 +38,16 @@ def scan() -> None:
         _safely(step)
 
 
+def scan_soon() -> None:
+    """After a commit: do not wait up to 30 seconds. If the queue is down, the next scan does it."""
+    from app import tasks  # it imports this module
+
+    try:
+        tasks.scan.apply_async(expires=SCAN_SECONDS)
+    except Exception:
+        log.exception("could not ask for a scan")
+
+
 def _safely(step: Callable, *args) -> None:
     """One bad row or a provider that is down must not stop everybody else's work."""
     try:
@@ -76,8 +86,7 @@ def _fire(person_id: int, reminder_id: int) -> None:
             return
         fired, following = _last_and_next(reminder, now)
         if reminder["pending_since"] or fired != reminder["next_at"]:
-            text = f"A reminder came round again before she heard the last one: {reminder['text']}"
-            actions.record_event(tx, person_id, "reminder_missed", text, level="amber")
+            _missed(tx, reminder, "A reminder came round again before she heard the last one.")
         tx.execute(
             "update reminders set pending_since = %s, tries = 0, next_at = %s where id = %s",
             [fired, following, reminder_id],
@@ -174,9 +183,14 @@ def _ring_her(person_id: int) -> None:
             )
 
 
+def _missed(tx: Tx, reminder: dict, text: str) -> None:
+    """Its own words go in the evidence: the agent reads the text of an event as ours."""
+    evidence = {"reminder": reminder["text"]}
+    actions.record_event(tx, reminder["person_id"], "reminder_missed", text, level="amber", evidence=evidence)
+
+
 def _give_up(tx: Tx, reminder: dict) -> None:
-    text = f"We could not reach her with this reminder. Please tell her: {reminder['text']}"
-    actions.record_event(tx, reminder["person_id"], "reminder_missed", text, level="amber")
+    _missed(tx, reminder, "We could not reach her with a reminder. Please tell her.")
     tx.execute(
         "update reminders set pending_since = null, tries = 0, active = next_at is not null where id = %s",
         [reminder["id"]],
@@ -185,51 +199,67 @@ def _give_up(tx: Tx, reminder: dict) -> None:
 
 # ---- red alerts --------------------------------------------------------------------
 
+# Alerts of one kind share a call, about the newest. Those a stranger caused by ringing us (a caller who is
+# not her) also share one ring a day, or anyone could make us ring her family all night. They are counted
+# apart, so they never use up a try of her own.
+STRANGER = "coalesce(({}.evidence->>'stranger')::boolean, false)"
 UNHEARD_ALERTS = (
-    "select e.id, e.person_id, p.family_phone, calls.tries, calls.newest_try from events e"
+    "select e.*, p.family_phone, calls.newest_try from"
+    f" (select distinct on (person_id, kind, {STRANGER.format('events')}) id, person_id, kind,"
+    f"   {STRANGER.format('events')} as stranger from events"
+    "   where level = 'red' and kind in ('emergency', 'fraud') and created_at > %(day_ago)s"
+    f"   order by person_id, kind, {STRANGER.format('events')}, id desc) e"
     " join people p on p.id = e.person_id"
-    " cross join lateral (select count(*) filter (where state <> 'cancelled') as tries,"
-    "   coalesce(max(try), 0) as newest_try, coalesce(bool_or(heard), false) as heard,"
-    "   max(coalesce(ended_at, started_at)) filter (where state <> 'cancelled') as last_at,"
-    "   coalesce(bool_or(state in ('queued', 'starting', 'active')"
-    "     or (state = 'ended' and result = 'connected' and read_at is null)), false) as coming"
-    "   from conversations where event_id = e.id) calls"
-    " where e.level = 'red' and e.kind in ('emergency', 'fraud') and e.created_at > %s"
-    " and p.family_phone is not null and not calls.heard and not calls.coming and calls.tries < %s"
-    " and (calls.last_at is null or calls.last_at <= %s)"
+    " cross join lateral (select count(*) filter (where c.state <> 'cancelled') as tries,"
+    "   coalesce(max(c.try), 0) as newest_try, coalesce(bool_or(c.heard), false) as heard,"
+    "   max(coalesce(c.ended_at, c.started_at)) filter (where c.state <> 'cancelled') as last_at,"
+    "   coalesce(bool_or(c.state in ('queued', 'starting', 'active')"
+    "     or (c.state = 'ended' and c.result = 'connected' and c.read_at is null)), false) as coming"
+    "   from conversations c join events about on about.id = c.event_id"
+    "   where about.id = e.id or (e.stranger and about.person_id = e.person_id and about.kind = e.kind"
+    f"     and {STRANGER.format('about')}"
+    "     and coalesce(c.ended_at, c.started_at, 'infinity') > %(day_ago)s)) calls"
+    " where p.family_phone is not null and not calls.heard and not calls.coming"
+    " and calls.tries < case when e.stranger then 1 else %(tries)s end"
+    " and (calls.last_at is null or calls.last_at <= %(gap_ago)s)"
 )
 
 
-def _unheard() -> list:
+def _unheard() -> dict:
     now = clock.now()
-    return [now - ALERT_LASTS, TRIES, now - ALERT_GAP]
+    return {"day_ago": now - ALERT_LASTS, "tries": TRIES, "gap_ago": now - ALERT_GAP}
 
 
 def _ring_family() -> None:
-    # an emergency goes before a fraud when both wait for the same phone
-    for row in _rows(UNHEARD_ALERTS + " order by e.kind = 'emergency' desc, e.id", _unheard()):
+    # her own emergency first, whatever strangers do
+    for row in _rows(UNHEARD_ALERTS + " order by e.stranger, e.kind = 'emergency' desc, e.id", _unheard()):
         _safely(_ring_family_about, row["person_id"], row["id"])
 
 
 def _ring_family_about(person_id: int, event_id: int) -> None:
     with db.transaction() as tx:
         db.lock_person(tx, person_id)
-        alert = tx.execute(UNHEARD_ALERTS + " and e.id = %s", [*_unheard(), event_id]).fetchone()
+        alert = tx.execute(
+            UNHEARD_ALERTS + " and e.id = %(event)s", _unheard() | {"event": event_id}
+        ).fetchone()
         if alert is None:
             return
-        verdict = guard.may_contact(tx, person_id, alert["family_phone"], "tell_family", event_id=event_id)
+        phone = alert["family_phone"]
+        if alert["kind"] == "emergency" and not alert["stranger"]:
+            tx.execute(  # a less urgent alert still waiting for that phone gives way, and comes back later
+                "update conversations c set state = 'cancelled', cost_paise = 0,"
+                " cancel_reason = 'an emergency goes first' from events e where e.id = c.event_id"
+                " and c.other_number = %s and c.state = 'queued'"
+                f" and (e.kind <> 'emergency' or {STRANGER.format('e')})",
+                [phone],
+            )
+        verdict = guard.may_contact(tx, person_id, phone, "tell_family", event_id=event_id)
         if verdict.status != "yes":
             return
         tx.execute(
             "insert into conversations (person_id, purpose, other_number, event_id, try, state, cost_paise)"
             " values (%s, 'tell_family', %s, %s, %s, 'queued', %s)",
-            [
-                person_id,
-                alert["family_phone"],
-                event_id,
-                alert["newest_try"] + 1,
-                guard.worst_cost_paise("tell_family"),
-            ],
+            [person_id, phone, event_id, alert["newest_try"] + 1, guard.worst_cost_paise("tell_family")],
         )
 
 
