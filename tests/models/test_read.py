@@ -340,9 +340,27 @@ def test_the_errand_of_the_call_itself_is_not_a_new_wish():
 )
 def test_her_answer_about_this_errand_is_not_a_second_errand(details, contact, kept):
     errand = {"kind": "refill", "goal": "g", "details": details, "contact_id": contact}
-    wish = {"type": "errand", "text": "Order it", "quote": "Yes, order it", "errand": errand}
+    wish = {"type": "errand", "text": "Order it", "quote": "That one I need", "errand": errand}
     fake = models(SaveCallWithHer=HER, SaveWishes={"items": [wish]})
-    assert bool(fake.read(call("ask_elder", *ASK, offer=OFFER)).items) == kept
+    inp = call("ask_elder", *ASK, "Which medicine?", "That one I need", offer=OFFER)
+    assert bool(fake.read(inp).items) == kept
+
+
+@pytest.mark.parametrize(
+    "quote, contact, kept",
+    [
+        ("Yes, tell them. And one more litre of milk", 1, False),  # the whole line: only her yes
+        ("And one more litre of milk", 1, True),
+        ("Yes, tell them. And one more litre of milk", 2, True),
+    ],
+)
+def test_her_yes_to_the_offer_is_not_a_wish_but_what_she_adds_is(quote, contact, kept):
+    errand = {"kind": "general", "goal": "Pass on her name and address", "contact_id": contact}
+    wish = {"type": "errand", "text": "Tell them", "quote": quote, "errand": errand}
+    inp = call("ask_elder", ASK[0], "Yes, tell them. And one more litre of milk", offer=OFFER)
+    inp.contacts.append({"id": 2, "name": "Other shop"})
+    reading = models(SaveCallWithHer=HER, SaveWishes={"items": [wish]}).read(inp)
+    assert bool(reading.items) == kept and fully_yes(reading)
 
 
 def test_a_wish_she_never_said_is_dropped_and_the_order_still_holds():
@@ -492,3 +510,10 @@ def test_prompts_exist():
         "answer.md",
         "judge.toml",
     }
+
+
+def test_the_models_are_told_the_dates_of_the_coming_week():
+    fake = models(SaveRequest={"items": [{"type": "question", "text": "?", "quote": "Hello"}]})
+    fake.understand("Hello", STATE)
+    assert "Now: Monday 2027-01-04T10:00. Next days: Tuesday 2027-01-05" in fake.client.seen[0]
+    assert "Monday 2027-01-11" in fake.client.seen[0]
