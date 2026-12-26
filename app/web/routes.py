@@ -108,16 +108,17 @@ def log_in(request: Request, login: Text = "", password: Text = "", csrf: Text =
     login = clean(login)[:200]
     if not auth.token_matches(auth.read_cookie(request, "family"), csrf):
         return _login_page(request, "family", SAID["old_page"], 400)
-    if wait := auth.seconds_to_wait(request, "family", login):
-        return _login_page(request, "family", TOO_FAST.format(wait), 429)
     with db.transaction() as tx:
         person = tx.execute(
             "select id, family_password_hash as hash from people where family_login = %s", [login]
         ).fetchone()
-    if not auth.password_matches(password[:1000], person and person["hash"]):
+    stored = person and person["hash"]
+    if wait := auth.seconds_to_wait(request, "family", login, stored):
+        return _login_page(request, "family", TOO_FAST.format(wait), 429)
+    if not auth.password_matches(password[:1000], stored):
         return _login_page(request, "family", "The login and password do not match.", 401)
     answer = RedirectResponse("/", 303, HEADERS)
-    auth.start_session(request, answer, "family", login, person["hash"], person["id"])
+    auth.start_session(request, answer, "family", login, stored, person["id"])
     return answer
 
 
@@ -320,7 +321,7 @@ def operator_log_in(request: Request, password: Text = "", csrf: Text = ""):
     wanted = _operator_password()
     if not auth.token_matches(auth.read_cookie(request, "operator"), csrf):
         return _login_page(request, "operator", SAID["old_page"], 400)
-    if wait := auth.seconds_to_wait(request, "operator", "operator"):
+    if wait := auth.seconds_to_wait(request, "operator", "operator", wanted):
         return _login_page(request, "operator", TOO_FAST.format(wait), 429)
     if not auth.same(password, wanted):
         return _login_page(request, "operator", "That password does not match.", 401)
