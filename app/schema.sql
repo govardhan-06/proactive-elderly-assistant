@@ -156,7 +156,8 @@ create table conversations (  -- one phone call today; one chat session on a lat
 create unique index conversations_try on conversations (errand_id, purpose, try) where errand_id is not null and purpose <> 'inbound';
 create unique index conversations_alert_try on conversations (event_id, try) where event_id is not null;
 create unique index conversations_message_try on conversations (item_id, try) where item_id is not null;
-create unique index conversations_one_active_out on conversations (other_number) where purpose <> 'inbound' and state in ('queued','starting','active');
+create unique index conversations_one_active_out on conversations (other_number) where purpose <> 'inbound' and state in ('queued','starting','active') and (purpose <> 'hello' or state <> 'queued');  -- a waiting hello is in nobody's way
+create unique index conversations_one_hello on conversations (other_number) where purpose = 'hello' and state in ('queued','starting','active');
 alter table memory add foreign key (source_conversation_id, person_id) references conversations (id, person_id);
 create table requests (  -- one normalised thing somebody said or typed, whatever the channel
   id bigint generated always as identity primary key,

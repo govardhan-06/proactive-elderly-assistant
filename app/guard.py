@@ -87,7 +87,8 @@ def may_contact(
 
     if tx.execute(
         "select 1 from conversations where other_number = %(number)s and purpose <> 'inbound'"
-        " and state in ('queued', 'starting', 'active') and id is distinct from %(self)s::bigint",
+        " and state in ('queued', 'starting', 'active') and id is distinct from %(self)s::bigint"
+        " and (purpose <> 'hello' or state <> 'queued')",
         ids,
     ).fetchone():
         return Verdict(status="not_now", reason="another call to that number is waiting or running")
@@ -186,6 +187,7 @@ def _budget_is_spent(tx: Tx, ids: dict, purpose: Purpose, since: datetime) -> bo
     spent = tx.execute(
         "select coalesce(sum(cost_paise), 0) as paise from conversations"
         " where state <> 'cancelled' and id is distinct from %(self)s::bigint"
+        " and (purpose <> 'hello' or state <> 'queued')"  # it waits behind everybody's calls
         " and (state in ('queued', 'starting', 'active')"
         "      or coalesce(started_at, ended_at, created_at) >= %(since)s)",
         ids | {"since": since},

@@ -217,6 +217,7 @@ def test_a_reported_number_stays_stopped_for_that_family_when_it_is_saved_again(
     number = town.anna.one("select phone from contacts where id = %s", contact)
     providers.report(town.tx, town.anna.her, contact, "x")
     assert move(town, provider, "+919000088888")
+    providers.greeted(town.tx, {"hello_to": provider, "other_number": "+919000088888"})
     again = actions.add_contact(town.tx, town.anna.her, "Our man", number, source="family")
     assert again != contact
     assert may_ring(town, town.anna, again) == may_ring(town, town.anna, contact) == "never"

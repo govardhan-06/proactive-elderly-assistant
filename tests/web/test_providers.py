@@ -2,7 +2,7 @@
 
 import pytest
 
-from app import clock, delivery, providers
+from app import clock, delivery, guard, providers, schedules
 from app.state import errand_view
 from tests.web.test_login import everything
 from tests.web.test_page import Controls
@@ -114,7 +114,13 @@ def test_a_provider_changes_its_details_and_people_keep_it(shop, home, live_make
     new = SHOP | {"csrf": csrf, "name": "Biju & Sons", "phone": "9000088888"}
     assert "Biju &amp; Sons" in shop.post("/provider/details", data=new).text
     row = live_make.tx.execute("select name, phone, source from contacts where id = %s", [contact]).fetchone()
-    assert row == {"name": "Biju & Sons", "phone": "+919000088888", "source": "provider"}
+    assert row == {"name": "Biju & Sons", "phone": "+919000033333", "source": "provider"}
+    assert providers.contacts_to_use(anna.tx, anna.her) == []  # no requests until the new number answers
+    providers.greeted(anna.tx, {"hello_to": 1, "other_number": "+919000033333"})  # an old call
+    assert providers.contacts_to_use(anna.tx, anna.her) == []
+    providers.greeted(anna.tx, {"hello_to": 1, "other_number": "+919000088888"})
+    assert [c["id"] for c in providers.contacts_to_use(anna.tx, anna.her)] == [contact]
+    assert anna.one("select phone from contacts") == "+919000088888"
     assert "choose what you do" in shop.post("/provider/details", data=new | {"kind": "x"}).text
     assert shop.post("/provider/details", data=new | {"csrf": "x"}).url.path == "/provider"
 
@@ -175,6 +181,30 @@ def test_the_hello_waits_for_the_morning_and_is_rung_at_most_five_times_a_day(
         said = page.post("/provider/hello", data={"csrf": page.token("/provider")}).text
         assert ("is ringing you" if n <= 5 else "Please try again later") in said
     assert len(hello_calls(live_make)) == 5
+
+
+def test_waiting_hellos_use_no_budget_and_let_an_elders_call_go_first(home, live_make, at, monkeypatch):
+    at("2027-01-11 11:00")
+    anna = home("Anna")
+    form = {"kind": "other", "areas": "x", "password_hash": "x"}
+    shops = [
+        live_make.row(
+            "providers", name=f"S{n}", kind="other", phone=live_make.phone(), areas="x", password_hash="x"
+        )
+        for n in range(30)
+    ]
+    assert all(providers.greet(live_make.tx, shop) for shop in shops)
+    number = anna.one("select phone from providers where id = %s", shops[0])
+    contact = live_make.contact(anna.her, phone=number)
+    verdict = guard.may_contact(live_make.tx, anna.her, number, "commit")
+    assert verdict.status == "yes"  # thirty at Rs 11.70 would be over the Rs 300 of a day
+    errand = anna.errand(contact_id=contact)
+    call = anna.call("ask_service", errand, other_number=number)  # the same number as a waiting hello
+    sent = []
+    monkeypatch.setattr(schedules, "_send", lambda task, row_id: sent.append((task, row_id)))
+    schedules._send_waiting_work()
+    assert sent[0] == ("deliver", call) and len(sent) == 31
+    assert guard.may_contact(live_make.tx, None, number, "hello").status == "not_now"
 
 
 # ---- who is found

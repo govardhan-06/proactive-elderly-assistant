@@ -68,10 +68,12 @@ def contact_for(tx: Tx, person_id: int, errand: ErrandView) -> int | None:
 
 
 def contacts_to_use(tx: Tx, person_id: int) -> list[dict[str, Any]]:
-    """Their contacts, as the models see them: without those reported, blocked or given one or two stars."""
+    """Their contacts, as the models see them: without those reported, blocked, given one or two stars, or not
+    yet reached on a new number."""
     return tx.execute(
         "select id, name, kind, used_at is null as is_new from contacts c where person_id = %s"
-        f" and not {STOPPED} and coalesce({OWN_STARS}, 5) > {LOW} order by id",
+        f" and not {STOPPED} and coalesce({OWN_STARS}, 5) > {LOW} and not exists"
+        " (select 1 from providers v where v.id = c.provider_id and v.greeted_at is null) order by id",
         [person_id],
     ).fetchall()
 
@@ -98,11 +100,18 @@ def greet(tx: Tx, provider_id: int) -> bool:
 
 
 def greeted(tx: Tx, call: dict[str, Any]) -> None:
-    """They answered, on the number they still have."""
-    tx.execute(
-        "update providers set greeted_at = %s where id = %s and phone = %s and greeted_at is null",
-        [clock.now(), call["hello_to"], call["other_number"]],
-    )
+    """They answered, on the number they still have. The people who use them get that number now."""
+    ids = {"id": call["hello_to"], "phone": call["other_number"], "now": clock.now()}
+    if tx.execute(
+        "update providers set greeted_at = %(now)s where id = %(id)s and phone = %(phone)s"
+        " and greeted_at is null returning id",
+        ids,
+    ).fetchone():
+        tx.execute(
+            "update contacts c set phone = %(phone)s where provider_id = %(id)s and not exists (select 1"
+            " from contacts o where o.person_id = c.person_id and o.id <> c.id and o.phone = %(phone)s)",
+            ids,
+        )
 
 
 def language(tx: Tx, areas: str) -> str:
@@ -202,8 +211,9 @@ def may_have(tx: Tx, phone: str) -> bool:
 
 
 def change(tx: Tx, form: dict[str, Any]) -> bool:
-    """A provider's own details. The people who use it keep their contact, under the new name and number.
-    Somebody has to answer our hello call on a new number too. False: it is blocked, or they are."""
+    """A provider's own details. The people who use it see the new name. A new number first has to answer our
+    hello call: until then they get no requests, and contacts keep the old one. False: the number is blocked,
+    or the provider is."""
     now = tx.execute("select phone, blocked_at from providers where id = %(id)s", form).fetchone()
     if form["phone"] != now["phone"] and (now["blocked_at"] or not may_have(tx, form["phone"])):
         return False
@@ -215,9 +225,7 @@ def change(tx: Tx, form: dict[str, Any]) -> bool:
         form,
     )
     tx.execute(
-        "update contacts c set name = %(name)s, kind = %(kind)s, phone = %(phone)s where provider_id = %(id)s"
-        " and not exists (select 1 from contacts o where o.person_id = c.person_id and o.id <> c.id"
-        "   and o.phone = %(phone)s)",
+        "update contacts set name = %(name)s, kind = %(kind)s where provider_id = %(id)s",
         form,
     )
     greet(tx, form["id"])  # does nothing once they have answered

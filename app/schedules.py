@@ -338,7 +338,7 @@ def _greet_again() -> None:
 def _send_waiting_work() -> None:
     now = clock.now()
     for task, query in (
-        ("deliver", "select id from conversations where state = 'queued' order by id"),
+        ("deliver", "select id from conversations where state = 'queued' order by purpose = 'hello', id"),
         # it may have been placed, so it is looked up and never sent again
         (
             "look_up",
