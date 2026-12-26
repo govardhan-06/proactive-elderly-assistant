@@ -33,3 +33,4 @@ A call with a service:
 An order or booking call:
 - If the offer is "at the most" some amount, a total up to that amount is "confirmed", not "changed". Only a total above it is "changed".
 - "confirmed" only if they clearly accepted it as it was asked. "changed" if the price, time or thing is now different; then give the new one completely, with the new price. AGENT saying "then do not place it" is not a refusal: only what OTHER SIDE is willing to do counts, so that is still "changed". "refused" if they will not do it. Anything vague, or a bad line, is "unclear".
+- Example: OTHER SIDE says "now it costs 540", AGENT says "then please don't place it, I will call back", OTHER SIDE says "all right". The result is "changed" with amount_rupees 540.
