@@ -278,6 +278,7 @@ def test_what_is_not_an_offer_she_could_accept(desk, reply, result):
 
 
 def test_an_answer_is_kept_for_her(desk):
+    desk.tx.execute("update errands set kind = 'general'")  # one that asks; a refill needs an offer
     reply = ServiceReply(result="answer", answer="Open until nine")
     desk.finish(desk.call("ask_service"), reading(service=reply))
     assert desk.one("select answer from errands")["answer"] == "Open until nine"
