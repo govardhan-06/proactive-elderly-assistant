@@ -3,7 +3,7 @@
 insert into people(name,phone,language) values('A','+919000000001','Malayalam'),('B','+919000000009','Hindi');
 insert into contacts(person_id,name,phone,source) values(1,'P','+919000000002','setup'),(1,'Q','+919000000003','person'),(2,'P','+919000000002','setup');
 insert into errands(person_id,kind,goal,contact_id,started_by) values(1,'refill','g',1,'person');
-insert into offers(errand_id,contact_id,kind,what,amount_paise) values(1,1,'order','x',48000),(1,1,'booking','y',null);
+insert into offers(person_id,errand_id,contact_id,kind,what,amount_paise) values(1,1,1,'order','x',48000),(1,1,1,'booking','y',null);
 insert into conversations(person_id,errand_id,offer_id,purpose,other_number,state,result) values(1,1,1,'ask_elder','+919000000001','ended','connected');
 insert into conversations(person_id,errand_id,purpose,other_number,state,result) values(1,1,'inbound','+919000000001','ended','connected');
 insert into requests(person_id,channel,from_role,trust,text,conversation_id) values(1,'phone','person','unverified','t',2);
@@ -12,15 +12,19 @@ insert into items(request_id,person_id,type,data) values(1,1,'errand','{}'),(1,1
 insert into events(person_id,kind,level,text) values(1,'emergency','red','t'),(2,'emergency','red','t');
 insert into memory(person_id,kind,key,value,source,due_on) values(1,'supply','m','v','setup','2027-01-10');
 insert into reminders(person_id,text,next_at,created_by) values(1,'r',now(),'person'),(2,'r',now(),'person');
+insert into errands(person_id,kind,goal,contact_id,started_by) values(2,'refill','g',3,'person');
+insert into conversations(person_id,errand_id,offer_id,purpose,other_number,state,result,try) values(1,1,2,'ask_elder','+919000000001','ended','no_answer',2),(1,1,2,'ask_elder','+919000000001','lost',null,3);
+insert into conversations(person_id,purpose,other_number,state,result) values(2,'inbound','+919000000009','ended','connected');
+insert into conversations(person_id,errand_id,offer_id,purpose,other_number,state,result,try) values(1,1,2,'ask_elder','+919000000001','ended','connected',4);
 
 -- CHECK 01 refused: consent from an inbound call
-insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores) values(1,1,1,2,'{}','{}');
+insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores,created_at) values(1,1,1,2,'{}','{}',now());
 -- CHECK 02 refused: consent for an offer that call was not about
-insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores) values(2,1,1,1,'{}','{}');
+insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores,created_at) values(2,1,1,1,'{}','{}',now());
 -- CHECK 03 refused: commit call without a commitment
 insert into conversations(person_id,errand_id,contact_id,purpose,other_number,state) values(1,1,1,'commit','+919000000002','queued');
 -- CHECK 04 accepted: consent from her call about that offer
-insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores) values(1,1,1,1,'{}','{}');
+insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores,created_at) values(1,1,1,1,'{}','{}',now());
 -- CHECK 05 refused: commitment for a different offer than the consent
 insert into commitments(consent_id,offer_id,errand_id,contact_id) select id,2,1,1 from consents;
 -- CHECK 06 accepted: commitment for the consented offer
@@ -38,7 +42,7 @@ insert into errands(person_id,kind,goal,contact_id,started_by) values(1,'refill'
 -- CHECK 12 refused: errand with another person's contact
 insert into errands(person_id,kind,goal,contact_id,started_by) values(1,'refill','g',3,'person');
 -- CHECK 13 refused: an order with no price
-insert into offers(errand_id,contact_id,kind,what) values(1,1,'order','x');
+insert into offers(person_id,errand_id,contact_id,kind,what) values(1,1,1,'order','x');
 -- CHECK 14 accepted: two open errands of one kind with no contact yet
 insert into errands(person_id,kind,goal,started_by,item_id) values(1,'general','g','person',1),(1,'general','h','person',2);
 -- CHECK 15 refused: a second errand for one item
@@ -101,3 +105,47 @@ insert into wakeups(person_id,reason,dedupe_key,due_at,status) values(1,'daily_r
 update consents set shared_fields='{address}';
 -- CHECK 44 refused: deleting history
 delete from events;
+-- CHECK 45 refused: asking another person about her offer
+insert into conversations(person_id,errand_id,offer_id,purpose,other_number,state,result) values(2,2,1,'ask_elder','+919000000009','ended','connected');
+-- CHECK 46 refused: consent from a call nobody answered
+insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores,created_at) values(2,1,1,3,'{}','{}',now());
+-- CHECK 47 refused: consent from a call that never ended
+insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores,created_at) values(2,1,1,4,'{}','{}',now());
+-- CHECK 48 refused: consent without the time it was given
+insert into consents(offer_id,errand_id,contact_id,conversation_id,evidence,scores) values(2,1,1,6,'{}','{}');
+-- CHECK 49 refused: a commit call for another errand using this commitment
+insert into conversations(person_id,errand_id,contact_id,commitment_id,purpose,other_number,state,result) select 1,(select max(id) from errands where kind='general'),1,id,'commit','+919000000002','ended','connected' from commitments;
+-- CHECK 50 refused: an offer from another person's contact
+insert into offers(person_id,errand_id,contact_id,kind,what) values(1,1,3,'booking','x');
+-- CHECK 51 refused: an offer from another person's call
+insert into offers(person_id,errand_id,contact_id,conversation_id,kind,what) values(1,1,1,5,'booking','x');
+-- CHECK 52 refused: an offer whose person does not own the errand
+insert into offers(person_id,errand_id,contact_id,kind,what) values(2,1,3,'booking','x');
+-- CHECK 53 refused: history about another person's errand
+insert into events(person_id,errand_id,kind,text) values(1,2,'k','t');
+-- CHECK 54 refused: history about another person's call
+insert into events(person_id,conversation_id,kind,text) values(1,5,'k','t');
+-- CHECK 55 refused: history about an errand without its person
+insert into events(errand_id,kind,text) values(1,'k','t');
+-- CHECK 56 accepted: history about her own errand and call
+insert into events(person_id,errand_id,conversation_id,kind,text) values(1,1,1,'k','t');
+-- CHECK 57 accepted: history about a call, for the operator only
+insert into events(conversation_id,kind,text) values(5,'k','t');
+-- CHECK 58 refused: a request from another person's call
+insert into requests(person_id,channel,from_role,trust,text,conversation_id) values(1,'phone','person','verified','t',5);
+-- CHECK 59 refused: memory from another person's call
+insert into memory(person_id,kind,key,value,source,source_conversation_id) values(1,'fact','k','v','conversation',5);
+-- CHECK 60 refused: a wake-up from another person's call
+insert into wakeups(person_id,conversation_id,reason,dedupe_key,due_at) values(1,5,'conversation_ended','c1',now());
+-- CHECK 61 refused: usage for another person's errand
+insert into usage(person_id,errand_id,what,model,latency_ms) values(1,2,'decide','m',1);
+-- CHECK 62 refused: usage for another person's call
+insert into usage(person_id,conversation_id,what,model,latency_ms) values(1,5,'read','m',1);
+-- CHECK 63 accepted: usage for the other person
+insert into usage(person_id,what,model,latency_ms) values(2,'decide','m',1);
+-- CHECK 64 refused: a decision in another person's wake-up
+insert into decisions(wakeup_id,person_id,step,input_summary,offered,tool,arguments,allowed) select id,2,1,'{}','[]','t','{}',true from wakeups where dedupe_key='r1';
+-- CHECK 65 refused: a decision about another person's errand
+insert into decisions(wakeup_id,person_id,errand_id,step,input_summary,offered,tool,arguments,allowed) select id,1,2,1,'{}','[]','t','{}',true from wakeups where dedupe_key='r1';
+-- CHECK 66 refused: a decision with another person's usage
+insert into decisions(wakeup_id,person_id,step,input_summary,offered,tool,arguments,allowed,usage_id) select id,1,1,'{}','[]','t','{}',true,(select max(id) from usage where person_id=2) from wakeups where dedupe_key='r1';
