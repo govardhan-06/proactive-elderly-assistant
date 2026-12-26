@@ -368,7 +368,10 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         lapsed_commitment_id=lapsed and lapsed["id"],
         commitment_offer_id=commitment and commitment["offer_id"],
         commit_failed=sum(c["state"] == "ended" and c["result"] != "connected" for c in commits),
-        commit_unsure=any(c["state"] == "lost" or c["result"] == "connected" for c in commits),
+        # an order that was replaced or refused is settled; it must not hold up a newer yes
+        commit_unsure=bool(commitment)
+        and commitment["status"] not in ("superseded", "refused")
+        and any(c["state"] == "lost" or c["result"] == "connected" for c in commits),
         tell_tries=telling["tries"],
         unprompted=e["started_by"] == "agent" and e["reminder_id"] is None and e["confirmed_at"] is None,
     )

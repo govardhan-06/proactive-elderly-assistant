@@ -8,7 +8,7 @@ from app import clock, results, state
 from app.agent import loop, wording
 from app.contracts import CommitReply, ConversationResult, ErrandDraft, Item, YesUpTo
 from tests.agent.phone import sensible
-from tests.results.conftest import SAID, order, reading
+from tests.results.conftest import SAID, order, reading, yes
 
 DETAILS = {"medicine": "Amlodipine", "strength": "5 mg", "quantity": "30"}
 
@@ -122,6 +122,17 @@ def test_over_the_limit_nothing_is_placed_and_she_is_asked(story):
     assert "Rs 610" in wording.build(story.tx, asked["id"]).variables["brief"]
     assert story.desk.count("commitments", "status = 'superseded'") == 1
     assert story.errand().outcome is None
+
+
+def test_a_yes_to_the_higher_price_places_the_order(story, at):
+    story.she_rings()
+    story.answer("commit", commit=CommitReply(result="changed", new_offer=order(amount_paise=61000)))
+    story.answer("ask_elder", consent=yes())
+    assert story.next_call() is None  # the shop was rung a moment ago
+    at(clock.now() + timedelta(minutes=6))
+    call = story.next_call()
+    assert call and call["purpose"] == "commit"
+    assert "Rs 610" in str(wording.build(story.tx, call["id"]).variables)
 
 
 def test_a_different_product_places_nothing_and_she_is_told(story):
