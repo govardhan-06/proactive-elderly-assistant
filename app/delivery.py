@@ -134,7 +134,8 @@ def _her_call_is_waiting(tx: db.Tx, person_id: int) -> bool:
 def _her_own_reminder(tx: db.Tx, conversation_id: int) -> int | None:
     row = tx.execute(
         "select r.id from topics t join reminders r on r.id = t.reminder_id"
-        " where t.conversation_id = %s and r.created_by = 'person' and r.active limit 1",
+        " where t.conversation_id = %s and r.created_by = 'person' and r.active"
+        " order by r.pending_since desc nulls last limit 1",
         [conversation_id],
     ).fetchone()
     return row and row["id"]

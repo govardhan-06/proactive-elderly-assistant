@@ -19,7 +19,7 @@ from app.contracts import (
     SendUncertain,
     Turn,
 )
-from app.guard import BadNumber, normal_number
+from app.numbers import BadNumber, normal_number
 
 RESULTS = ("connected", "no_answer", "busy", "failed")
 KNOWN_CALLER_VARIABLES = ("caller_status", "errand_guide")
@@ -60,7 +60,7 @@ class SarvamChannel:
                 "app_version": int(settings.elder_app_version if elder else settings.connector_app_version),
                 "connection_config": {
                     "connection_id": settings.sarvam_connection_id,
-                    "agent_phone_number": normal_number(settings.sarvam_phone_number),
+                    "agent_phone_number": settings.sarvam_phone_number,
                 },
                 "agent_variables": {name: out.variables.get(name, "") for name in VOICE_VARIABLES}
                 | {"ref": out.ref},

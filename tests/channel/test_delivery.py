@@ -37,7 +37,7 @@ def inbox(make):
 
 @pytest.fixture
 def person(live_make):
-    return live_make.person(phone="+919000000001")
+    return live_make.person(phone="+919000000001", family_phone="+919000000002")
 
 
 @pytest.fixture
@@ -50,7 +50,8 @@ def commit(live_make, person):
     shop = live_make.contact(person)
     errand = live_make.errand(person, contact_id=shop)
     commitment = live_make.commitment(errand, shop)
-    return live_make.commit_call(commitment, cost_paise=1170)
+    number = live_make.tx.execute("select phone from contacts where id = %s", [shop]).fetchone()["phone"]
+    return live_make.commit_call(commitment, cost_paise=1170, other_number=number)
 
 
 # ---- sending -------------------------------------------------------------------
@@ -80,7 +81,9 @@ def test_a_service_never_gets_her_facts(live_make, commit, fake_channel):
 def test_a_red_alert_is_marked_for_the_voice_agent(live_make, person, fake_channel, at):
     at("2027-01-10 23:00")
     event = live_make.row("events", person_id=person, kind="emergency", level="red", text="t")
-    delivery.deliver(live_make.conversation(person, "tell_family", event_id=event))
+    delivery.deliver(
+        live_make.conversation(person, "tell_family", event_id=event, other_number="+919000000002")
+    )
     assert fake_channel.sent[0].variables["purpose"] == "family_alert"
 
 
