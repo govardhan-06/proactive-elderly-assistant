@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ provider.name }}. {{ brand }}{% endblock %}
+{% block body %}
+<a class="skip" href="#main">Skip to the page</a>
+<header class="deep head"><div class="in"><h1>{{ provider.name }}</h1>
+<form method="post" action="/provider/open"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="sw" for="is_open"><input id="is_open" name="is_open" value="yes" type="checkbox" role="switch" data-send{% if provider.is_open %} checked{% endif %}><span>{{ "Taking requests" if provider.is_open else "Not taking requests" }}</span></label>
+<noscript><button>Save</button></noscript></form></div></header>
+<nav class="tabs" aria-label="Pages"><div class="in">
+<a href="/provider"{% if here == "requests" %} aria-current="page"{% endif %}>Requests</a>
+<a href="/provider/details"{% if here == "details" %} aria-current="page"{% endif %}>Your details</a>
+</div></nav>
+<main id="main" class="in app" tabindex="-1">
+{% if said %}<p class="said" role="status">{{ said }}</p>{% endif %}
+{% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
+{% if here == "requests" %}<div data-live id="live">
+{% if requests %}{% set top = requests[0] %}
+<p class="soft">{{ top.state if top.when else "Newest request" }}</p>
+<h2 class="big" data-news>{{ (top.when or top.state) | hide_numbers }}</h2>
+<dl class="facts"><div><dt>For</dt><dd>{{ top.who }}</dd></div><div><dt>What</dt><dd>{{ top.what | hide_numbers }}</dd></div>{% if top.price %}<div><dt>You said</dt><dd>{{ top.price }}</dd></div>{% endif %}</dl>
+{% if top.address %}<p class="said">{{ top.address }}</p>{% endif %}
+{% if requests | length > 1 %}<h2>Before that</h2><ul class="rows">
+{% for r in requests[1:] %}<li><div><b>{{ r.what | hide_numbers }}</b><p class="soft">{{ r.who }}{% if r.address %}, {{ r.address }}{% endif %}. {{ r.at }}{% if r.when %}. For {{ r.when | hide_numbers }}{% endif %}</p></div><span class="tag{% if r.placed %} ok{% endif %}">{{ r.state }}{% if r.price %}, {{ r.price }}{% endif %}</span></li>
+{% endfor %}</ul>{% endif %}
+{% else %}<h2 class="big">No requests yet</h2><p class="soft">{{ for_services }} rings you when somebody nearby needs you. Each request then shows up here.</p>{% endif %}
+</div>
+{% else %}
+<ul class="rows"><li><div class="soft">What you do</div>{{ kinds[provider.kind] }}</li><li><div class="soft">We ring</div>{{ provider.phone | readable }}</li><li><div class="soft">Areas</div>{{ provider.areas }}</li><li><div class="soft">Open</div>{{ provider.hours or "Not said" }}</li></ul>
+<details{% if problem %} open{% endif %}><summary>Change</summary>
+<form class="sign" method="post" action="/provider/details"{% if problem %} aria-describedby="problem"{% endif %}>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% include "provider_fields.html" %}
+<button>Save</button></form></details>
+{% endif %}
+<form class="foot" method="post" action="/provider/logout"><input type="hidden" name="csrf" value="{{ csrf }}">
+<span id="updated" role="status">Updated {{ updated }}</span><button class="link">Log out</button></form>
+</main>
+<p id="news" class="unseen" role="status"></p>
+{% endblock %}

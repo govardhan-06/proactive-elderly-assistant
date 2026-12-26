@@ -8,6 +8,9 @@ from app.config import settings
 from app.db import FOREVER
 from app.state import ErrandFacts
 
+# What the product and its two voices are called on the website: change them here. The voice agents have
+# their own wording in voice_agents/.
+NAME, NAME_LOCAL, FOR_PEOPLE, FOR_SERVICES = "Sahai", "സഹായി", "Meenu", "Hari"
 DONE = {"order": "Ordered", "booking": "Booked", "cancellation": "Cancelled", "message": "Message given"}
 NOTHING = {
     "order": "Nothing was ordered.",
@@ -77,6 +80,11 @@ def rupees(paise: float) -> str:
 def mask(phone: str) -> str:
     digits = re.sub(r"\D", "", phone)[-10:]
     return f"{digits[:2]}••• ••{digits[-3:]}"
+
+
+def readable(phone: str) -> str:
+    """+91 80400 00000: our own number, to be read and rung. Everybody else's is masked."""
+    return f"{phone[:3]} {phone[3:8]} {phone[8:]}" if phone else ""
 
 
 DATE = r"((?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4})(?!\d)(?:[T ]\d{1,2}:\d{2})?)"
@@ -260,6 +268,23 @@ def _steps(e: ErrandFacts) -> list[tuple[str, str]]:
     else:
         told = "now" if reached else ""
     return [*drawn, ("Told", told)]
+
+
+def provider_state(commitment: str | None, kind: str | None, outcome: str | None) -> str:
+    """What became of a request, said to the shop or worker it went to."""
+    if commitment == "confirmed":
+        return DONE[kind]
+    if outcome is None:
+        return f"{FOR_SERVICES} is asking you"
+    said = {
+        "answered": "You answered",
+        "refused": "You could not do it",
+        "unreachable": "You did not answer",
+        "cancelled": "Cancelled",
+        "unknown": "Not sure it was agreed",
+        "unclear": "No clear answer",
+    }
+    return said.get(outcome, "Closed")
 
 
 # ---- one call

@@ -38,9 +38,9 @@ async function refresh() {
       const url = new URL(new URL(menuLink).pathname === location.pathname ? location.href : menuLink);
       url.searchParams.delete("said");
       const answer = await fetch(url, { signal: AbortSignal.timeout(10000) });
-      if (new URL(answer.url).pathname === "/login") return say("Logged out. Reload to log in again", true);
-      if (!answer.ok) throw new Error(answer.status);
       const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+      if (answer.ok && !page.getElementById("updated")) return say("Logged out. Reload to log in again", true);
+      if (!answer.ok) throw new Error(answer.status);
       for (const old of live()) {
         const fresh = page.getElementById(old.id);
         if (fresh) swap(old, fresh);
@@ -63,6 +63,8 @@ const checkHours = () => {
 };
 at?.addEventListener("input", checkHours);
 if (at) checkHours();
+
+for (const field of document.querySelectorAll("[data-send]")) field.addEventListener("change", () => field.form.requestSubmit());
 
 document.addEventListener("submit", event => {
   const form = event.target;

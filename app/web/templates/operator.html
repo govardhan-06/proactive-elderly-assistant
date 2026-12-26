@@ -2,7 +2,7 @@
 {% import "parts.html" as parts %}
 {% block title %}Operator{% endblock %}
 {% block body %}
-<header><div><h1>Operator</h1></div></header>
+<header class="deep head"><div class="in"><h1>Operator</h1></div></header>
 <main class="wide">
 {% if said %}<p class="said" role="status">{{ said }}</p>{% endif %}
 {% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
@@ -17,13 +17,21 @@
 </section>
 {% else %}
 <section aria-label="Calls">
-<p class="status">Calls are on</p>
+<p class="big">Calls are on</p>
 <form method="post" action="/operator/stop">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button class="stop">Stop all calls</button>
 </form>
 </section>
 {% endif %}
+<h2>People ({{ people | length }})</h2>
+{% if people %}<ul class="rows">
+{% for p in people %}<li><div><b>{{ p.name | hide_numbers }}</b><p class="soft">Person {{ p.id }}. {{ p.area or "No area" }}, {{ p.language }}, {{ p.phone | mask }}. Family: {{ p.family_name or "none" }}</p></div>{{ p.requests }} request{{ "" if p.requests == 1 else "s" }}</li>
+{% endfor %}</ul>{% else %}<p class="soft">Nobody yet.</p>{% endif %}
+<h2>Shops and services ({{ services | length }})</h2>
+{% if services %}<ul class="rows">
+{% for p in services %}<li><div><b>{{ p.name | hide_numbers }}</b><p class="soft">{{ kinds.get(p.kind, p.kind) }}. {{ p.areas }}. {{ p.phone | mask }}{% if not p.is_open %}. Not taking requests{% endif %}</p></div>{{ p.requests }} request{{ "" if p.requests == 1 else "s" }}</li>
+{% endfor %}</ul>{% else %}<p class="soft">None yet.</p>{% endif %}
 <h2>Decisions, newest first</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="Decisions">
 <table>

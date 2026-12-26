@@ -1,0 +1,7 @@
+<label for="name">Name of your shop or service<input id="name" name="name" maxlength="100" required autocomplete="organization" value="{{ form.name }}"></label>
+<fieldset class="what"><legend>What do you do?</legend><div class="pick">
+{% for kind, label in kinds.items() %}<label for="kind-{{ kind }}"><input type="radio" name="kind" id="kind-{{ kind }}" value="{{ kind }}" required{% if form.kind == kind %} checked{% endif %}><span>{{ label }}</span></label>
+{% endfor %}</div></fieldset>
+<div class="two"><label for="phone">Phone number we should ring<small>You log in with this</small><input id="phone" name="phone" type="tel" required autocomplete="username" value="{{ form.phone }}"></label>
+<label for="areas">Areas you serve<small>Separate with commas</small><input id="areas" name="areas" maxlength="300" required autocomplete="off" value="{{ form.areas }}"></label></div>
+<label for="hours">When are you open?<input id="hours" name="hours" maxlength="100" autocomplete="off" placeholder="Every day, 9 to 7" value="{{ form.hours }}"></label>

@@ -38,8 +38,8 @@
 </div>
 {% endif %}
 {% if card.timeline %}
-<details class="happened" id="errand-{{ card.id }}-happened"{% if card.is_open %} open{% endif %}>
-<summary>What happened</summary>
+<details class="happened" id="errand-{{ card.id }}-happened">
+<summary>Read the calls</summary>
 <ul class="tl">
 {% for it in card.timeline %}
 <li><time datetime="{{ it.at.isoformat() }}">{{ when(it.at) }}</time><div>{{ entry(it, lang) }}</div></li>
@@ -53,6 +53,6 @@
 {% macro cancel(path, csrf, label, key, ask) %}
 <form method="post" action="{{ path }}"{% if ask %} data-confirm="{{ ask }}"{% endif %}>
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<button class="plain" id="{{ key }}" aria-label="{{ label | hide_numbers }}">Cancel</button>
+<button class="line" id="{{ key }}" aria-label="{{ label | hide_numbers }}">Cancel</button>
 </form>
 {% endmacro %}

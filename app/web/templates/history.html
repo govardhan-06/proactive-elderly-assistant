@@ -8,7 +8,7 @@
 {% for e in entries %}
 <li><time>{{ e.at }}</time><div>
 {% if e.what == "errand" %}
-<details id="history-errand-{{ e.it.id }}"><summary>{{ e.it.goal | hide_numbers }}. <b>{{ e.it.status.line | hide_numbers }}</b></summary>
+<details id="history-errand-{{ e.it.id }}"><summary><b>{{ e.it.goal | hide_numbers }}</b>. {{ e.it.status.line | hide_numbers }}</summary>
 {% if e.it.status.why %}<p>{{ e.it.status.why | hide_numbers }}</p>{% endif %}
 {{ parts.errand_body(e.it, lang, when) }}</details>
 {% elif e.what == "request" %}

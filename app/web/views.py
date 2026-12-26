@@ -4,7 +4,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app import clock
+from app import clock, errand_types, providers
+from app.agent.wording import request_text
 from app.config import settings
 from app.db import FOREVER, Tx
 from app.state import errand_view
@@ -79,8 +80,32 @@ def now_page(v: Viewer) -> dict[str, Any]:
         "requests": recent_requests(v),
         "errands": [errand_card(v, row["id"]) for row in open_ids],
         "last": errand_card(v, last[0]["id"]) if last and not open_ids else None,
+        **_first_steps(v),
         "paused": until and ("until you resume" if until == FOREVER else f"until {when(until, v.now)}"),
     }
+
+
+def _first_steps(v: Viewer) -> dict[str, Any]:
+    """Until the person has asked for something: how to try it, and when they are rung to say hello."""
+    row = v.rows(
+        "select not exists (select 1 from errands where person_id = %s) and not exists (select 1 from"
+        " conversations where person_id = %s and purpose = 'inbound') as try_it, exists (select 1 from"
+        " reminders where person_id = %s and active and created_by = 'agent' and task is null) as hello",
+        *[v.id] * 3,
+    )[0]
+    opens, closes = settings.call_window
+    if row["hello"]:
+        row["hello"] = "now" if opens <= v.now.time() < closes else f"{opens:%-I:%M %p}".lower()
+    return row | {"phone": v.person["phone"]}
+
+
+def looked_after(v: Viewer) -> list[dict]:
+    """Everyone the same login looks after."""
+    return v.rows(
+        "select id, name from people where id = %s or family_login = %s order by id",
+        v.id,
+        v.person["family_login"],
+    )
 
 
 def plans_page(v: Viewer) -> dict[str, Any]:
@@ -112,13 +137,18 @@ def plans_page(v: Viewer) -> dict[str, Any]:
     return plans | {"opens": opens, "closes": closes}
 
 
-def contacts_page(v: Viewer) -> dict[str, Any]:
+def places_page(v: Viewer) -> dict[str, Any]:
+    contacts = v.rows(
+        "select name, kind, phone, used_at, provider_id, (select count(*) from errands e"
+        " where e.contact_id = c.id and e.outcome in ('done', 'answered')) as times from contacts c"
+        " where person_id = %s order by used_at desc nulls last, lower(name), id",
+        v.id,
+    )
     return {
-        "contacts": v.rows(
-            "select name, kind, phone, source, used_at is null as is_new from contacts"
-            " where person_id = %s order by lower(name), id",
-            v.id,
-        )
+        "used": [c for c in contacts if c["used_at"]],
+        "own": [c for c in contacts if not c["used_at"] and not c["provider_id"]],
+        "near": [p for p in providers.near(v.tx, v.id) if not p["used_at"]],
+        "area": v.person["area"],
     }
 
 
@@ -483,6 +513,40 @@ def stopped_line(tx: Tx, now: datetime) -> str | None:
     return "All calls are stopped" + (f" since {when(since.astimezone(now.tzinfo), now)}." if since else ".")
 
 
+# ---- for a provider, who sees only what it was rung about
+def provider_page(tx: Tx, provider_id: int) -> dict[str, Any]:
+    provider = tx.execute("select * from providers where id = %s", [provider_id]).fetchone()
+    now = clock.now().astimezone(OPERATOR_TIME)
+    rows = tx.execute(
+        "select e.kind, e.details, e.outcome, p.name, p.address, p.area, m.status, m.kind as placed_as,"
+        " m.amount_paise, m.when_text, rung.at from errands e join contacts o on o.id = e.contact_id"
+        " join people p on p.id = e.person_id"
+        " cross join lateral (select max(started_at) as at from conversations where errand_id = e.id"
+        "   and contact_id = o.id and purpose in ('ask_service', 'commit')) rung"
+        " left join lateral (select * from commitments where errand_id = e.id order by id desc limit 1) m"
+        " on true where o.provider_id = %s and rung.at is not null order by rung.at desc, e.id desc limit 50",
+        [provider_id],
+    ).fetchall()
+    requests = [_provider_request(row, now) for row in rows]
+    return {"provider": provider, "requests": requests, "updated": words.clock_time(now)}
+
+
+def _provider_request(row: dict, now: datetime) -> dict[str, Any]:
+    """The name and the address once it is placed; before that only where it is."""
+    placed = row["status"] == "confirmed"
+    asked = request_text(errand_types.load()[row["kind"]], row["details"])
+    return {
+        "what": "; ".join(part.split(": ", 1)[-1] for part in asked.split("; ")) or "A question",
+        "who": row["name"] if placed else f"Somebody in {row['area']}",
+        "address": ", ".join(filter(None, [row["address"], row["area"]])) if placed else None,
+        "price": rupees(row["amount_paise"]) if placed and row["amount_paise"] is not None else None,
+        "when": row["when_text"] if placed else None,
+        "state": words.provider_state(row["status"], row["placed_as"], row["outcome"]),
+        "placed": placed,
+        "at": when(row["at"].astimezone(OPERATOR_TIME), now),
+    }
+
+
 # ---- for the operator, who sees everyone
 def operator_page(tx: Tx) -> dict[str, Any]:
     now = clock.now().astimezone(OPERATOR_TIME)
@@ -505,4 +569,13 @@ def operator_page(tx: Tx) -> dict[str, Any]:
         row["at"] = when(row["created_at"].astimezone(OPERATOR_TIME), now)
         row["quotes"] = quotes(row["evidence"])
         row["notes"] = words.notes(row["evidence"])
-    return {"decisions": decisions, "unmatched": unmatched, "stopped": stopped_line(tx, now)}
+    people = tx.execute(
+        "select p.*, (select count(*) from errands where person_id = p.id) as requests from people p"
+        " order by id"
+    ).fetchall()
+    services = tx.execute(
+        "select v.*, (select count(*) from errands e join contacts c on c.id = e.contact_id"
+        " where c.provider_id = v.id) as requests from providers v order by id"
+    ).fetchall()
+    signed_up = {"people": people, "services": services}
+    return signed_up | {"decisions": decisions, "unmatched": unmatched, "stopped": stopped_line(tx, now)}
