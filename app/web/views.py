@@ -1,6 +1,6 @@
 """What each page shows, read for one person. Every query is limited to her person_id."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -94,8 +94,12 @@ def _first_steps(v: Viewer) -> dict[str, Any]:
     )[0]
     opens, closes = settings.call_window
     if row["hello"]:
-        row["hello"] = "now" if opens <= v.now.time() < closes else f"{opens:%-I:%M %p}".lower()
+        row["hello"] = "now" if opens <= v.now.time() < closes else _hour(opens)
     return row | {"phone": v.person["phone"]}
+
+
+def _hour(at: time) -> str:
+    return f"{at:%-I:%M %p}".lower()
 
 
 def looked_after(v: Viewer) -> list[dict]:
@@ -521,7 +525,32 @@ def provider_page(tx: Tx, provider_id: int) -> dict[str, Any]:
         [provider_id],
     ).fetchall()
     requests = [_provider_request(row, now) for row in rows]
-    return {"provider": provider, "requests": requests, "updated": words.clock_time(now)}
+    waiting = None if provider["greeted_at"] else _hello_line(tx, provider_id, now)
+    return {
+        "provider": provider,
+        "waiting": waiting,
+        "requests": requests,
+        "updated": words.clock_time(now),
+    }
+
+
+def _hello_line(tx: Tx, provider_id: int, now: datetime) -> tuple[str, bool]:
+    """What a new provider is waiting for, and whether they can ask to be rung now."""
+    call = tx.execute(
+        "select state from conversations where hello_to = %s order by id desc limit 1", [provider_id]
+    ).fetchone()
+    who = words.FOR_SERVICES
+    if call is None:
+        return f"{who} has not rung you yet to say hello. Requests start once you answer.", True
+    if call["state"] not in ("queued", "starting", "active"):
+        return (
+            f"{who} rang to say hello and could not reach you. Requests start once you answer.",
+            True,
+        )
+    opens, closes = settings.call_window
+    if call["state"] == "queued" and not opens <= now.time() < closes:
+        return f"{who} rings you after {_hour(opens)} to say hello. Requests start once you answer.", False
+    return f"{who} is ringing you now to say hello. Requests start once you answer.", False
 
 
 def _provider_request(row: dict, now: datetime) -> dict[str, Any]:

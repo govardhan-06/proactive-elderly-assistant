@@ -35,8 +35,9 @@ SAID = {  # shown once after a form; the address only carries the name
     "reported": "Thank you. They are not used for you again, and our team looks into it.",
     "blocked": "Blocked for everybody. Their open requests stop.",
     "cleared": "Closed. That family may get them again.",
-    "joined": f"You’ve joined. Keep your phone near: {words.FOR_SERVICES} rings you when somebody nearby"
-    " needs you.",
+    "joined": f"You’ve joined. Keep your phone near: {words.FOR_SERVICES} rings you to say hello.",
+    "ringing": f"{words.FOR_SERVICES} is ringing you.",
+    "rung_enough": "We are ringing you already, or rang a few times today. Please try again later.",
     "details": "Your details are saved.",
     "open": "You are taking requests again.",
     "shut": "You are not rung about new requests until you switch this on again.",
@@ -345,17 +346,22 @@ def join_provider(
     if not problem:
         form["hash"] = auth.hash_password(password)
         with db.transaction() as tx:
-            row = tx.execute(
-                "insert into providers (name, kind, phone, areas, hours, password_hash) values (%(name)s,"
-                " %(kind)s, %(phone)s, %(areas)s, %(hours)s, %(hash)s) on conflict (phone) do nothing"
-                " returning id",
-                form,
-            ).fetchone()
+            row = (
+                providers.may_have(tx, form["phone"])
+                and tx.execute(
+                    "insert into providers (name, kind, phone, areas, hours, password_hash) values (%(name)s,"
+                    " %(kind)s, %(phone)s, %(areas)s, %(hours)s, %(hash)s) on conflict (phone) do nothing"
+                    " returning id",
+                    form,
+                ).fetchone()
+            )
+            if row:
+                providers.greet(tx, row["id"])
         if row:
             answer = go("/provider", "joined")
             auth.start_session(request, answer, "provider", form["phone"], form["hash"], row["id"])
             return answer
-        problem = "That phone number has already joined. Please log in."
+        problem = "That phone number has already joined, or cannot be used. Please log in."
     return _open_form(request, "join_provider", "provider", problem, 400, form=typed)
 
 
@@ -394,8 +400,10 @@ def change_provider(
     if not problem:
         try:
             with db.transaction() as tx:
-                providers.change(tx, form | {"id": session["id"]})
-            return go("/provider/details", "details")
+                changed = providers.change(tx, form | {"id": session["id"]})
+            if changed:
+                return go("/provider/details", "details")
+            problem = "That phone number cannot be used."
         except UniqueViolation:
             problem = "Another shop or service has already joined with that phone number."
     return _provider_page(request, session, "details", problem, typed)
@@ -406,6 +414,13 @@ def open_or_shut(session: ProviderForm, is_open: Text = ""):
     with db.transaction() as tx:
         tx.execute("update providers set is_open = %s where id = %s", [is_open == "yes", session["id"]])
     return go("/provider", "open" if is_open == "yes" else "shut")
+
+
+@router.post("/provider/hello")
+def ring_me_now(session: ProviderForm):
+    with db.transaction() as tx:
+        rung = providers.greet(tx, session["id"])
+    return go("/provider", "ringing" if rung else "rung_enough")
 
 
 @router.post("/provider/logout")

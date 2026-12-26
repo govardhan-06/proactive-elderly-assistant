@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app import clock, errand_types
+from app import clock, errand_types, providers
 from app.contracts import ErrandType, Outgoing
 from app.db import Tx
 from app.state import (
@@ -45,6 +45,8 @@ class NothingToSay(Exception):
 def build(tx: Tx, conversation_id: int) -> Outgoing:
     """Late, when the call is about to be placed, so that a waiting call carries the newest results."""
     call = tx.execute("select * from conversations where id = %s", [conversation_id]).fetchone()
+    if call["purpose"] == "hello":
+        return _hello(tx, call)
     person = tx.execute("select * from people where id = %s", [call["person_id"]]).fetchone()
     errand = errand_view(tx, call["errand_id"]) if call["errand_id"] else None
     agent, language, speaking_to = "elder", person["language"], person["name"]
@@ -82,8 +84,28 @@ def build(tx: Tx, conversation_id: int) -> Outgoing:
     )
 
 
+def _hello(tx: Tx, call: dict) -> Outgoing:
+    """To a shop or worker who has just joined. It asks for nothing."""
+    provider = tx.execute("select * from providers where id = %s", [call["hello_to"]]).fetchone()
+    language = providers.language(tx, provider["areas"])
+    brief = (
+        "They have just joined Sahai themselves. Tell them that they have joined, and that you ring them from"
+        " this number when somebody nearby needs them. Then thank them and say goodbye. Ask for nothing."
+    )
+    said = {"brief": brief, "must_find_out": "", "may_share": "", "rules": "", "known_facts": ""}
+    return Outgoing(
+        ref=str(call["ref"]),
+        agent="connector",
+        to_number=call["other_number"],
+        language=language,
+        variables={"ref": str(call["ref"]), "purpose": "hello", "speaking_to": provider["name"], **said},
+        webhook_token="",
+        opening=opening("joined", language, place=provider["name"]),
+    )
+
+
 def opening(who: str, language: str, **names: str) -> str:
-    """voice_agents/openings.toml: who is inbound, outbound or service. "" when the language has none."""
+    """voice_agents/openings.toml: who is inbound, outbound, service or joined. "" when it is not there."""
     lines = tomllib.loads(OPENINGS.read_text()).get(language, {})
     return lines.get(who, "").format(**names)
 

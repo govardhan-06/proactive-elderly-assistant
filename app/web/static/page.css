@@ -56,3 +56,4 @@ button:disabled{opacity:.6}button.stop{background:var(--red);border-color:var(--
 .skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:var(--bg);padding:12px;z-index:3}
 .stars{display:flex;flex-wrap:wrap;align-items:center;gap:0;margin-top:6px}.stars span{margin-right:8px}.stars button{border:0;background:none;color:var(--acc);font-size:30px;line-height:1;padding:0 5px;min-height:44px}.rating{white-space:nowrap}.small{display:inline-block;padding:8px 0;font-size:15px}
 .pair{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}.pair button{margin:0}
+.said form{margin-top:12px}

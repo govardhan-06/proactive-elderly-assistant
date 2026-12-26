@@ -24,7 +24,7 @@ from app.contracts import ConversationResult, Outgoing, SendRefused
 
 log = logging.getLogger(__name__)
 
-TO_SERVICES = ("ask_service", "commit")
+TO_SERVICES = ("ask_service", "commit", "hello")
 LOOKUPS = 3
 TRIES_BEFORE_ALERT = 5  # about 10 minutes
 # A call to us may hold a "cancel", so it is tried hourly for longer than a yes given before it can last.
@@ -76,7 +76,8 @@ def _claim(conversation_id: int) -> dict | None:
         ).fetchone()
         if call is None:
             return None
-        db.lock_person(tx, call["person_id"])
+        if call["person_id"]:
+            db.lock_person(tx, call["person_id"])
         call = tx.execute(
             "select *, ref::text from conversations where id = %s and state = 'queued' for update",
             [conversation_id],
@@ -105,8 +106,8 @@ def _claim(conversation_id: int) -> dict | None:
                 [now, now + timedelta(minutes=minutes), conversation_id],
             )
             return call
-        if verdict.status == "not_now" and verdict.until is None:
-            return None  # everything is paused; the scan tries again
+        if verdict.status == "not_now" and (verdict.until is None or call["person_id"] is None):
+            return None  # everything is paused, or it is a hello at night; the scan tries again
         _cancel(tx, call, verdict.reason)
         if verdict.status == "not_now":
             actions.defer(tx, call["person_id"], verdict.until)
@@ -231,6 +232,8 @@ def _take_in(call: dict, result: ConversationResult) -> None:
 
 def _wake(tx: db.Tx, call: dict, why: str) -> None:
     """For a call that ends without a result to handle. The key leaves a later real result its own wake-up."""
+    if call["person_id"] is None:  # a hello to a new provider: nobody's errand waits for it
+        return
     tx.execute(
         "insert into wakeups (person_id, errand_id, conversation_id, reason, dedupe_key, due_at)"
         " values (%s, %s, %s, 'conversation_ended', %s, %s) on conflict (dedupe_key) do nothing",

@@ -2,7 +2,7 @@
 {% block title %}Join as a shop or service. {{ brand }}{% endblock %}
 {% block body %}
 <header class="deep"><div class="in narrow top">{% include "logo.html" %}<a href="/join/family">I’m setting it up for someone</a></div></header>
-<main class="in narrow page"><h1 class="form">Join as a shop or service</h1><p class="soft">You start getting calls as soon as you join.</p>
+<main class="in narrow page"><h1 class="form">Join as a shop or service</h1><p class="soft">{{ for_services }} rings you once to say hello. After that you get calls.</p>
 <form class="sign" method="post" action="/join/provider"{% if problem %} aria-describedby="problem"{% endif %}>
 {% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
 <input type="hidden" name="csrf" value="{{ csrf }}">

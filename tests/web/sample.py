@@ -32,7 +32,7 @@ def fill(make: Make) -> None:
         ("Fresh Basket", "groceries"),
         ("City Pharmacy", "pharmacy"),
     ]
-    where = {"areas": "Kochi, Aluva", "hours": "9 to 7", "password_hash": HASH}
+    where = {"areas": "Kochi, Aluva", "hours": "9 to 7", "password_hash": HASH, "greeted_at": clock.now()}
     contacts = []
     for name, kind in shops:
         named = {"name": name, "kind": kind, "phone": make.phone()}

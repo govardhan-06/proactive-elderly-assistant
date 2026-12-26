@@ -40,7 +40,7 @@
 {% endfor %}</ul>{% else %}<p class="soft">Nobody yet.</p>{% endif %}
 <h2>Shops and services ({{ services | length }})</h2>
 {% if services %}<ul class="rows">
-{% for p in services %}<li><div><b>{{ p.name | hide_numbers }}</b><p class="soft">{{ kinds.get(p.kind, p.kind) }}. {{ p.areas }}. {{ p.phone | mask }}{% if p.blocked_at %}. Blocked{% elif not p.is_open %}. Not taking requests{% endif %}</p></div>{{ p.requests }} request{{ "" if p.requests == 1 else "s" }}</li>
+{% for p in services %}<li><div><b>{{ p.name | hide_numbers }}</b><p class="soft">{{ kinds.get(p.kind, p.kind) }}. {{ p.areas }}. {{ p.phone | mask }}{% if p.blocked_at %}. Blocked{% elif not p.greeted_at %}. Has not answered our hello call{% elif not p.is_open %}. Not taking requests{% endif %}</p></div>{{ p.requests }} request{{ "" if p.requests == 1 else "s" }}</li>
 {% endfor %}</ul>{% else %}<p class="soft">None yet.</p>{% endif %}
 <h2>Decisions, newest first</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="Decisions">

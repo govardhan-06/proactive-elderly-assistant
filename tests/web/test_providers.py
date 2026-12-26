@@ -2,7 +2,7 @@
 
 import pytest
 
-from app import clock, providers
+from app import clock, delivery, providers
 from app.state import errand_view
 from tests.web.test_login import everything
 from tests.web.test_page import Controls
@@ -89,8 +89,11 @@ def test_the_first_call_says_who_set_it_up_and_waits_for_the_morning(page, live_
 
 # ---- the provider's page
 @pytest.fixture
-def shop(page):
+def shop(page, live_make):
+    """A new electrician who has answered our hello call."""
     page.join("provider", **SHOP)
+    live_make.tx.execute("update conversations set state = 'ended', result = 'connected'")
+    live_make.tx.execute("update providers set greeted_at = %s", [clock.now()])
     return page
 
 
@@ -134,6 +137,46 @@ def test_a_provider_sees_only_its_own_requests_and_no_name_before_it_is_placed(s
     assert "No requests yet" in other.get("/provider").text
 
 
+# ---- the call that says hello
+def hello_calls(live_make):
+    return live_make.tx.execute(
+        "select other_number as number, state from conversations where purpose = 'hello' order by id"
+    ).fetchall()
+
+
+def test_a_new_number_has_to_answer_the_hello_too(shop, live_make):
+    new = SHOP | {"csrf": shop.token("/provider"), "phone": "9000088888"}
+    shop.post("/provider/details", data=new | {"phone": SHOP["phone"], "name": "Biju"})
+    assert live_make.tx.execute("select greeted_at from providers").fetchone()["greeted_at"]
+    shop.post("/provider/details", data=new)
+    assert live_make.tx.execute("select greeted_at from providers").fetchone()["greeted_at"] is None
+    assert hello_calls(live_make)[-1] == {"number": "+919000088888", "state": "queued"}
+
+
+def test_the_hello_waits_for_the_morning_and_is_rung_at_most_five_times_a_day(
+    page, live_make, fake_channel, at
+):
+    at("2027-01-10 23:00")
+    assert "after 8:00 am" in page.join("provider", **SHOP).text
+    call = live_make.tx.execute("select id from conversations").fetchone()["id"]
+    delivery.deliver(call)
+    assert fake_channel.sent == [] and hello_calls(live_make)[0]["state"] == "queued"
+    at("2027-01-11 08:00")
+    delivery.deliver(call)
+    [out] = fake_channel.sent
+    assert (out.agent, out.to_number, out.variables["purpose"]) == ("connector", "+919000033333", "hello")
+    page.log_in(SHOP["phone"], SHOP["password"])
+    for n in range(2, 8):
+        live_make.tx.execute(
+            "update conversations set state = 'ended', result = 'no_answer', started_at = %s"
+            " where state <> 'ended'",
+            [clock.now()],
+        )
+        said = page.post("/provider/hello", data={"csrf": page.token("/provider")}).text
+        assert ("is ringing you" if n <= 5 else "Please try again later") in said
+    assert len(hello_calls(live_make)) == 5
+
+
 # ---- who is found
 @pytest.fixture
 def find(home, live_make):
@@ -142,7 +185,12 @@ def find(home, live_make):
     def add(name, kind="other", areas="Kochi", **columns):
         phone = live_make.phone()
         live_make.row(
-            "providers", name=name, kind=kind, areas=areas, phone=phone, password_hash="x", **columns
+            "providers",
+            name=name,
+            kind=kind,
+            areas=areas,
+            phone=phone,
+            **{"password_hash": "x", "greeted_at": clock.now()} | columns,
         )
         return phone
 

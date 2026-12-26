@@ -9,7 +9,7 @@ class Shape(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-Purpose = Literal["inbound", "ask_service", "commit", "ask_elder", "tell_elder", "tell_family"]
+Purpose = Literal["inbound", "ask_service", "commit", "ask_elder", "tell_elder", "tell_family", "hello"]
 Result = Literal["connected", "no_answer", "busy", "failed"]
 Act = Literal["order", "booking", "cancellation", "message"]
 
