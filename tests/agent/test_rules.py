@@ -328,10 +328,20 @@ def test_a_schedule_is_not_cancelled_in_the_wake_that_made_it(world):
 
 
 @pytest.mark.parametrize(
-    "said, same", [("Mednol 5 mg", True), ("mednol", True), ("Mednolin", False), ("Other", False)]
+    "said, stored, same",
+    [
+        ("Mednol 5 mg", "Mednol", True),
+        ("mednol 5mg", "Mednol", True),
+        ("Mednol", "Mednol 5 mg", True),
+        ("Mednol H", "Mednol", False),
+        ("Mednol", "Mednol-H", False),
+        ("Mednol 10 mg", "Mednol", False),
+        ("Other", "Mednol", False),
+    ],
 )
-def test_her_request_is_linked_to_the_supply_however_exactly_it_is_named(world, said, same):
-    supply = world.supply()
+def test_her_request_is_linked_to_the_supply_only_when_it_is_the_same_thing(world, said, stored, same):
+    details = {"medicine": stored, "strength": "5 mg", "quantity": "30"}
+    supply = world.supply(data=details)
     item = world.errand_item(kind="refill", details={"medicine": said})
     registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": "refill"})
     assert world.state().errands[0].memory_id == (supply if same else None)

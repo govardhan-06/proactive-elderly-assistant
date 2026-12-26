@@ -1,5 +1,6 @@
 """Starting, changing, looking up and giving up errands."""
 
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -191,14 +192,22 @@ def open_errand(
 def _same_supply(state: State, fields: list[str], given: dict[str, str]) -> dict[str, Any] | None:
     """So that the agent does not raise by itself what she has just asked for. A type's first field names
     the thing itself."""
-    wanted = set(given.get(fields[0], "").casefold().split()) if fields else set()
+    if not fields:
+        return None
+    wanted = _words(given.get(fields[0]))
     for memory in state.memory:
-        stored = set(str(memory["data"].get(fields[0]) or "").casefold().split()) if fields else set()
-        # "Amlodipine 5 mg" and "Amlodipine" are the same thing
-        if memory["kind"] == "supply" and not memory["in_progress"] and stored and wanted:
-            if stored <= wanted or wanted <= stored:
-                return memory
+        stored = _words(memory["data"].get(fields[0]))
+        if memory["kind"] != "supply" or memory["in_progress"] or not (wanted and stored):
+            continue
+        # "Amlodipine 5 mg" is "Amlodipine" with strength "5 mg"; "Telma H" is not "Telma"
+        details = set().union(*(_words(memory["data"].get(field)) for field in fields[1:]))
+        if wanted & stored and wanted ^ stored <= details:
+            return memory
     return None
+
+
+def _words(text: str | None) -> set[str]:
+    return set(re.findall(r"\d+|[^\W\d]+", (text or "").casefold()))
 
 
 def _add_contact(tx: Tx, state: State, draft: ErrandDraft, started_by: str) -> int | None:
