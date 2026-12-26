@@ -186,7 +186,6 @@ def test_the_hello_waits_for_the_morning_and_is_rung_at_most_five_times_a_day(
 def test_waiting_hellos_use_no_budget_and_let_an_elders_call_go_first(home, live_make, at, monkeypatch):
     at("2027-01-11 11:00")
     anna = home("Anna")
-    form = {"kind": "other", "areas": "x", "password_hash": "x"}
     shops = [
         live_make.row(
             "providers", name=f"S{n}", kind="other", phone=live_make.phone(), areas="x", password_hash="x"
