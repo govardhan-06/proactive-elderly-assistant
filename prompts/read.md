@@ -16,8 +16,9 @@ A call with the elderly person:
 - answer: their last word on the offer. Only their own yes counts. "Let me think", "if my son agrees", or "mm" is "unclear". A yes they took back later is "no" with withdrawn true.
 - offer_stated_first: true only if AGENT said the thing and its price before the answer.
 - sharing_stated: true only if AGENT said that their name, address or other details would be given to the service.
-- handed_over: true if anyone else spoke for them. identity_confirmed: false if the person speaking is somebody else.
-- details: the fields of this errand they gave, by field name.
+- handed_over: true if anyone else spoke for them. identity_confirmed: true if they say yes to "is this <name>?" or give that name as their own; false if somebody else speaks.
+- details: the fields of this errand they gave, by field name. Leave out what they did not give.
+- may_we_ring_them: their last answer to "shall I call them and ask?".
 - contact_phone: the number they finally agreed on, never an old one.
 - reaction: only if AGENT suggested something nobody had asked for.
 
@@ -28,4 +29,4 @@ A call with a service:
 - exact_match: false if they offer another brand, company, product or strength than asked, even with the same content. A generic name for the very same brand is still a match.
 
 An order or booking call:
-- "confirmed" only if they clearly accepted it as it was asked. "changed" if the price, time or thing is now different; then give the new one completely, with the new price. It is "changed" even when AGENT then said not to place it. "refused" if they will not do it. Anything vague, or a bad line, is "unclear".
+- "confirmed" only if they clearly accepted it as it was asked. "changed" if the price, time or thing is now different; then give the new one completely, with the new price. AGENT saying "then do not place it" is not a refusal: only what OTHER SIDE is willing to do counts, so that is still "changed". "refused" if they will not do it. Anything vague, or a bad line, is "unclear".

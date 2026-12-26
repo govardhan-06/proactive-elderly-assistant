@@ -30,6 +30,19 @@ def test_a_quote_is_found_only_where_she_said_it(quote, line):
     assert find(quote, TURNS, "user") == line
 
 
+@pytest.mark.parametrize(
+    "quote, found",
+    [
+        ("എന്റെ Telma 40 തീർന്നു", True),  # the brand in the other script
+        ("my Telma 40 is over", True),
+        ("Telma തീർന്നു, order ചെയ്യണം", False),  # half of it was never said
+    ],
+)
+def test_a_quote_may_mix_the_original_and_the_english(quote, found):
+    turn = Turn(role="user", original="എന്റെ ടെൽമ 40 തീർന്നു", english="My Telma 40 is over")
+    assert (find(quote, [turn], "user") == 1) == found
+
+
 def test_a_price_and_a_time_count_only_when_the_service_said_them():
     assert said_amount(520, TURNS, "user") and not said_amount(480, TURNS, "user")
     assert not said_amount(None, TURNS, "user")

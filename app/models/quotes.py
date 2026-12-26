@@ -24,11 +24,18 @@ def find(quote: str | None, turns: list[Turn], role: str) -> int | None:
         return None
     best, where = 0.0, None
     for number, turn in enumerate(turns, 1):
-        for text in (turn.original, turn.english) if turn.role == role else ():
-            share = _share(wanted, _plain(text or ""))
-            if share > best:
-                best, where = share, number
+        if turn.role != role:
+            continue
+        texts = [_plain(text) for text in (turn.original, turn.english) if text]
+        share = max([_share(wanted, text) for text in texts] + [_share_by_word(quote, texts)])
+        if share > best:
+            best, where = share, number
     return where if best >= ENOUGH else None
+
+
+def same_thing(new: str, old: str) -> bool:
+    """The new text only repeats the old one: the same words, and no other number."""
+    return numbers(new) <= numbers(old) and _share(_plain(new), _plain(old)) >= ENOUGH
 
 
 def said_amount(rupees: float | None, turns: list[Turn], role: str) -> bool:
@@ -74,6 +81,13 @@ def _plain(text: str) -> str:
     """Letters, marks and digits only."""
     text = unicodedata.normalize("NFC", text.casefold())
     return "".join(c for c in text if unicodedata.category(c)[0] in "LMN")
+
+
+def _share_by_word(quote: str, texts: list[str]) -> float:
+    """For a quote that writes some words in the other script: "എന്റെ Telma" where she said "എന്റെ ടെൽമ"."""
+    words = [word for word in map(_plain, quote.split()) if word]
+    found = [word for word in words if any(_share(word, text) >= ENOUGH for text in texts)]
+    return sum(map(len, found)) / max(1, sum(map(len, words)))
 
 
 def _share(wanted: str, text: str) -> float:

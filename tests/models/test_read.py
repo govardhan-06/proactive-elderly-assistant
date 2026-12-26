@@ -190,8 +190,8 @@ NEW = {
     "identity_confirmed": True,
     "contact_phone": "90000 12345",
     "contact_name": "Babu",
-    "details_confirmed": True,
-    "confirmed_line": 2,
+    "may_we_ring_them": "yes",
+    "answer_line": 2,
     "heard": True,
 }
 
@@ -220,7 +220,7 @@ def test_a_yes_to_calling_needs_her_words():
         return models(SaveCallWithHer=NEW | said).read(call("ask_elder", "Shall I call Babu?", "Yes, call"))
 
     assert read().details_confirmed and read().key_lines[0].original == "Yes, call"
-    assert not read(confirmed_line=None).details_confirmed and not read(confirmed_line=1).details_confirmed
+    assert not read(answer_line=None).details_confirmed and not read(answer_line=1).details_confirmed
 
 
 MILK_ERRAND = {
@@ -264,6 +264,22 @@ def test_the_second_model_must_agree_that_she_said_yes_to_calling():
 
 def test_the_errand_of_the_call_itself_is_not_a_new_wish():
     assert wishes("tell_elder", scores={"wish_new": 0.1}).items == []
+
+
+@pytest.mark.parametrize(
+    "details, contact, kept",
+    [
+        ({"medicine": "Telma 40", "strength": "40 mg", "quantity": "30 tablets"}, 1, False),
+        ({"medicine": "Telma"}, None, False),
+        ({"medicine": "Shelcal 500"}, 1, True),
+        ({"medicine": "Telma 80"}, 1, True),
+    ],
+)
+def test_her_answer_about_this_errand_is_not_a_second_errand(details, contact, kept):
+    errand = {"kind": "refill", "goal": "g", "details": details, "contact_id": contact}
+    wish = {"type": "errand", "text": "Order it", "quote": "Yes, order it", "errand": errand}
+    fake = models(SaveCallWithHer=HER, SaveWishes={"items": [wish]})
+    assert bool(fake.read(call("ask_elder", *ASK, offer=OFFER)).items) == kept
 
 
 def test_a_wish_she_never_said_is_dropped_and_the_order_still_holds():

@@ -133,7 +133,10 @@ class SarvamModels:
                 item.evidence is None or scores[f"wish_confirmed:{i}"] < rules.AT["wish_confirmed"]
             ):
                 item.errand.confirmed = False
-        new = _only(items, [i for i in range(len(items)) if scores[f"wish_new:{i}"] >= rules.AT["wish_new"]])
+        new = _only(items, [
+            i for i, item in enumerate(items)
+            if scores[f"wish_new:{i}"] >= rules.AT["wish_new"] and not _is_this_errand(item, inp)
+        ])  # fmt: skip
         for item in new:
             item.evidence = lines.evidence(quotes.find(item.evidence.original, inp.turns, "user"))
         return new, [*usage, used]
@@ -155,9 +158,9 @@ class SarvamModels:
             reading.consent.evidence = evidence
             return
         reading.reaction = said.reaction
-        her_yes = lines.evidence(said.confirmed_line, role="user")
+        her_yes = lines.evidence(said.answer_line, role="user")
         reading.details_confirmed = her_yes is not None and rules.both(
-            said.details_confirmed, score, "details_confirmed"
+            said.may_we_ring_them == "yes", score, "details_confirmed"
         )
         if reading.details_confirmed:
             reading.key_lines = [her_yes]
@@ -381,6 +384,17 @@ def _only(items: list[Item], keep: list[int]) -> list[Item]:
         first = items[i].after_item
         items[i].after_item = keep.index(first) if first in keep else None
     return [items[i] for i in keep]
+
+
+def _is_this_errand(item: Item, inp: ReadInput) -> bool:
+    """Her answer about the errand of the call, taken for a second errand."""
+    new, old = item.errand, inp.errand
+    if not (new and old and inp.purpose in HER_CALLS) or new.kind != old.kind:
+        return False
+    if new.contact_id and old.contact_id and new.contact_id != old.contact_id:
+        return False
+    first = next(iter(old.details), None)
+    return first is not None and quotes.same_thing(new.details.get(first, ""), " ".join(old.details.values()))
 
 
 def _ids(rows: list) -> set[int]:

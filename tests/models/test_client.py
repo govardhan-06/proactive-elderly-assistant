@@ -93,3 +93,11 @@ def test_a_reply_that_drops_a_wish_or_is_only_spaces_is_asked_again():
     sarvam.chat = Chat(*[AIMessage("  ")] * 3)
     with pytest.raises(ModelUnavailable):
         sarvam.fill("read", "", "", shapes.SaveWishes)
+
+
+def test_a_form_starts_with_thinking_and_asks_for_every_field():
+    form = client._form(shapes.SaveCommitReply)["function"]["parameters"]
+    assert list(form["properties"])[:2] == ["think", "result"]
+    assert sorted(form["required"]) == sorted(form["properties"])
+    wish = client._form(shapes.SaveWishes)["function"]["parameters"]["properties"]["items"]["items"]
+    assert set(wish["required"]) == set(wish["properties"])

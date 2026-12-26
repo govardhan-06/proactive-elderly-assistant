@@ -105,7 +105,12 @@ def _form(shape: type[BaseModel]) -> dict[str, Any]:
                 require(part)
 
     tool = convert_to_openai_tool(shape)
-    require(tool["function"]["parameters"])
+    parameters = tool["function"]["parameters"]
+    fields = parameters["properties"]
+    # right after thinking comes what this form is about; the fields it shares with other forms come last
+    order = dict.fromkeys(["think", *shape.__annotations__, *reversed(fields)])
+    parameters["properties"] = {name: fields[name] for name in order if name in fields}
+    require(parameters)
     return tool
 
 
