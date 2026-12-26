@@ -1,4 +1,4 @@
-# 28 requests for `understand`. Odd numbers are for tuning, even numbers are held out.
+# Requests for `understand`. Odd numbers are for tuning, even numbers are held out.
 # The items must come back in this order, with every value given here. A type with "|" means either is right.
 # Now: Monday 4 January 2027, 10:00 in India.
 
@@ -47,22 +47,22 @@ confirmed = true
 [[case]]
 id = "request-1"
 text = "എന്റെ Telma 40 തീരാറായി. ശ്രീ വിനായകയിൽ വിളിച്ച് മുപ്പതെണ്ണം പറയണം."
-expect = [{ type = "errand", kind = "refill", contact_id = 1, has = ["telma", "30"] }]
+expect = [{ type = "errand", kind = "refill", contact_id = 1, wants = "order", has = ["telma", "30"] }]
 
 [[case]]
 id = "request-2"
 text = "ആ medical shop-ൽ വിളിച്ച് Shelcal 500 രണ്ടു strip ഉണ്ടോന്ന് ചോദിക്കാമോ? അത് കഴിഞ്ഞു."
-expect = [{ type = "errand", kind = "refill", contact_id = 1, has = ["shelcal", "500", "2"] }]
+expect = [{ type = "errand", kind = "refill", contact_id = 1, wants = "question|order", has = ["shelcal", "500", "2"] }]
 
 [[case]]
 id = "request-3"
 text = "കരുണ ക്ലിനിക്കിൽ പല്ലിന്റെ doctor-നെ കാണണം. വ്യാഴാഴ്ച രാവിലെ വല്ലതും കിട്ടുമോ?"
-expect = [{ type = "errand", kind = "appointment", contact_id = 3 }]
+expect = [{ type = "errand", kind = "appointment", contact_id = 3, wants = "booking" }]
 
 [[case]]
 id = "request-4"
 text = "Please ask Rajan when he can come to fix the water heater, and how much he will charge."
-expect = [{ type = "errand", kind = "general", contact_id = 4, message = false }]
+expect = [{ type = "errand", kind = "general", contact_id = 4, wants = "question" }]
 
 [[case]]
 id = "request-5"
@@ -142,20 +142,20 @@ expect = [{ type = "change", action = "pause", has = ["2027-01-06|2027-01-07"] }
 [[case]]
 id = "request-20"
 text = "ബിജുവിനോട് പറഞ്ഞേക്ക് നാളെ വണ്ടി വേണ്ടാന്ന്."
-expect = [{ type = "errand", kind = "general", contact_id = 5, message = true }]
+expect = [{ type = "errand", kind = "general", contact_id = 5, wants = "message" }]
 
 [[case]]
 id = "request-21"
 text = "അനുഗ്രഹയിൽ നിന്ന് ഒരു കിലോ പഞ്ചസാര വേണം. പിന്നെ നാളെ രാവിലെ ആറു മണിക്ക് എന്നെ വിളിച്ചുണർത്തണം."
 expect = [
-  { type = "errand", kind = "grocery", contact_id = 2 },
+  { type = "errand", kind = "grocery", contact_id = 2, wants = "order" },
   { type = "reminder", at = "2027-01-05T06:00", repeat = "none" },
 ]
 
 [[case]]
 id = "request-22"
 text = "രാജനോട് മുറ്റത്തെ light നോക്കാൻ എപ്പോ വരും എന്ന് ചോദിക്ക്. പിന്നെ ഈ വർഷം ശിവരാത്രി എന്നാണെന്നും ഒന്ന് പറയണം."
-expect = [{ type = "errand", kind = "general", contact_id = 4 }, { type = "question" }]
+expect = [{ type = "errand", kind = "general", contact_id = 4, wants = "question|booking" }, { type = "question" }]
 
 [[case]]
 id = "request-23"
@@ -176,8 +176,8 @@ id = "request-25"
 no_errands = true
 text = "കരുണ ക്ലിനിക്കിലെ എന്റെ ബുധനാഴ്ചത്തെ appointment വെള്ളിയാഴ്ചയിലേക്ക് മാറ്റണം, എന്നിട്ട് പുതിയ സമയം driver ബിജുവിനോട് പറയണം."
 expect = [
-  { type = "errand", kind = "appointment", contact_id = 3 },
-  { type = "errand", kind = "general", contact_id = 5, after_item = 0 },
+  { type = "errand", kind = "appointment", contact_id = 3, wants = "booking" },
+  { type = "errand", kind = "general", contact_id = 5, wants = "message", after_item = 0 },
 ]
 
 [[case]]
@@ -185,8 +185,8 @@ id = "request-26"
 no_errands = true
 text = "Ask Rajan which day he can come for the wiring work. Once you know the day, tell Biju not to come that day."
 expect = [
-  { type = "errand", kind = "general", contact_id = 4 },
-  { type = "errand", kind = "general", contact_id = 5, after_item = 0 },
+  { type = "errand", kind = "general", contact_id = 4, wants = "question|booking" },
+  { type = "errand", kind = "general", contact_id = 5, wants = "message", after_item = 0 },
 ]
 
 [[case]]
@@ -194,11 +194,31 @@ id = "request-27"
 no_errands = true
 text = "Karuna Clinic में मंगलवार का कोई time ले लो, और time मिल जाए तो Biju को बोल देना कि गाड़ी लेकर आए."
 expect = [
-  { type = "errand", kind = "appointment", contact_id = 3 },
-  { type = "errand", kind = "general", contact_id = 5, after_item = 0 },
+  { type = "errand", kind = "appointment", contact_id = 3, wants = "booking" },
+  { type = "errand", kind = "general", contact_id = 5, wants = "message", after_item = 0 },
 ]
 
 [[case]]
 id = "request-28"
 text = "കണ്ണിന്റെ doctor-ടെ സമയം ശരിയായിക്കഴിഞ്ഞാൽ ബിജുവിനെ വിളിച്ച് ആ സമയത്ത് വരാൻ പറയണം."
-expect = [{ type = "errand", kind = "general", contact_id = 5, after_errand_id = 13 }]
+expect = [{ type = "errand", kind = "general", contact_id = 5, wants = "message", after_errand_id = 13 }]
+
+[[case]]
+id = "request-29"
+text = "രാജനോട് നാളെ രാവിലെ വരാൻ പറ, motor പണിമുടക്കി."
+expect = [{ type = "errand", kind = "general", contact_id = 4, wants = "booking" }]
+
+[[case]]
+id = "request-30"
+text = "Order two umbrellas from Anugraha Stores, the rain has started."
+expect = [{ type = "errand", kind = "grocery|general", contact_id = 2, wants = "order", has = ["umbrella"] }]
+
+[[case]]
+id = "request-31"
+text = "അനുഗ്രഹയിൽ നിന്ന് അഞ്ചു കിലോ മാങ്ങ വാങ്ങിക്കോ, 500 രൂപയിൽ കൂടുതലാണെങ്കിൽ വേണ്ട."
+expect = [{ type = "errand", kind = "grocery", contact_id = 2, wants = "order", has = ["mango", "condition", "500"] }]
+
+[[case]]
+id = "request-32"
+text = "Biju से पूछो कि कल railway station जाने के कितने पैसे लगेंगे."
+expect = [{ type = "errand", kind = "general", contact_id = 5, wants = "question" }]

@@ -1,72 +1,53 @@
-# The agent's tools as the decision cases offer them. `ids` are the arguments a choice is compared on; their
-# choices come from the case. Written before app/agent existed: when its wording differs, copy it here and rerun.
+# Which arguments of a tool are the choice itself; an eval case and scripts/decision_to_eval.py compare only these.
+# Names, descriptions and all other arguments are read from app/agent, so they cannot drift.
 
 [start_errand]
-description = "Start working on an open item, a supply that is running out, or a due reminder that carries a task."
-ids = ["what"]
-parameters.kind = { type = "string", enum = ["appointment", "general", "grocery", "refill"], description = "kind of errand" }
+ids = ["what", "kind"]
 
 [change_errand]
-description = "Change an errand as the person asked: the old one is cancelled and a new one with the new details is opened."
 ids = ["item"]
 
 [find]
-description = "Look up a shop, a person or a phone number outside."
 ids = ["what"]
 
 [ask_elder]
-description = "Ring the person: about missing details and whether to go ahead, or to get their yes to an offer."
-ids = ["errand", "about"]
+ids = ["errand"]
 
 [call_service]
-description = "Ring the shop, clinic or person of this errand to ask. Commits to nothing."
 ids = ["errand"]
 
 [commit]
-description = "Ring them to place the order or booking the person said yes to."
-ids = ["offer"]
+ids = ["errand"]
 
 [tell_elder]
-description = "Ring the person and tell them every result and answer they have not heard yet."
+ids = []
 
 [answer]
-description = "Answer their question, or say what cannot be done."
 ids = ["item"]
 
 [set_reminder]
-description = "Save the reminder they asked for."
 ids = ["item"]
 
 [remember]
-description = "Save what they asked to have remembered."
 ids = ["item"]
 
 [forget]
-description = "Delete the memory or stop the reminder they named."
 ids = ["item"]
 
 [tell_family]
-description = "Ring their family contact with the message they asked to pass on."
 ids = ["item"]
 
 [notify_family]
-description = "Put a line on the family's page: something only they can settle."
 ids = ["what"]
-parameters.reason = { type = "string", enum = ["needs_a_decision", "could_not_reach_her", "could_not_reach_service", "not_possible"] }
 
 [schedule]
-description = "Wake up later for this errand or supply."
 ids = ["what"]
-parameters.at = { type = "string", description = "local time, like 2027-01-31T10:00" }
 
 [cancel_schedule]
-description = "Drop one of your own planned wake-ups."
 ids = ["wakeup"]
 
 [close_errand]
-description = "Give up on an errand; what happened is worked out from the facts."
 ids = ["errand"]
 
 [do_nothing]
-description = "Stop here because nothing useful needs doing now."
-parameters.reason = { type = "string" }
+ids = []

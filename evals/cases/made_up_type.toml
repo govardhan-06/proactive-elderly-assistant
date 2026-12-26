@@ -8,4 +8,4 @@ A: നമസ്കാരം, ഞാൻ AI assistant ആണ്, ഒരു custome
 U: ഒന്നിന് 250, രണ്ടെണ്ണത്തിന് 500. തുണി ബുധനാഴ്ച തരണം, ശനിയാഴ്ച റെഡിയാക്കാം.
 A: ശരി, ചോദിച്ചിട്ട് വിളിക്കാം. നന്ദി.
 '''
-expect = { service = "offer", kind = "booking", amount = 500 }
+expect = { service = "answer", says = ["500"] }
