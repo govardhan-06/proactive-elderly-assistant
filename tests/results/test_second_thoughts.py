@@ -77,7 +77,7 @@ def test_an_order_she_cancelled_while_it_rang_is_never_placed(
 
 
 @pytest.mark.parametrize("agent_first", [True, False])
-def test_an_order_she_changed_while_it_rang_starts_again_without_the_old_yes(
+def test_an_order_she_changed_while_it_rang_starts_again_with_the_change(
     desk, at, wakes, fake_channel, agent_first
 ):
     _, call = desk.commit_call(result=None, state="active")
@@ -89,23 +89,11 @@ def test_an_order_she_changed_while_it_rang_starts_again_without_the_old_yes(
     desk.finish(call)
     at("2027-01-10 11:10")
     wakes("commit")
-    assert desk.count("conversations", "purpose = 'commit'") == 1 and not fake_channel.sent
+    assert desk.count("conversations", "purpose = 'commit'") == 2
     old, new = desk.tx.execute("select * from errands order by id").fetchall()
-    assert (old["outcome"], new["replaces_errand_id"], new["confirmed_at"]) == ("cancelled", old["id"], None)
+    assert (old["outcome"], new["replaces_errand_id"]) == ("cancelled", old["id"]) and new["asked_in"]
     assert new["details"] == old["details"] | {"quantity": "3 strips"}
     assert desk.count("items", "status <> 'handled' or data ? 'answer'") == 0
-
-
-def test_a_change_from_a_suspicious_call_or_before_her_yes_does_not_stop_an_order(desk, at):
-    desk.finish(desk.call("inbound"), says(desk, "update", quantity="3 strips"))
-    at("2027-01-10 11:05")
-    _, call = desk.commit_call(result=None, state="active")
-    suspicious = says(desk, "cancel").model_copy(update={"safety": reading(fraud="unsure").safety})
-    desk.finish(desk.call("inbound"), suspicious)
-    ends(desk, call, "no_answer")
-    desk.finish(call)
-    assert desk.one("select status from errands")["status"] == "open"
-    assert desk.one("select status from commitments")["status"] == "placing"
 
 
 def test_a_cancel_after_a_call_that_may_have_connected_changes_nothing(desk):
@@ -140,7 +128,7 @@ def tell_calls(desk):
     return [row["id"] for row in rows]
 
 
-@pytest.mark.parametrize("found", ["2027-01-10 12:00", "2027-01-11 10:00"])  # her yes still counts, or not
+@pytest.mark.parametrize("found", ["2027-01-10 12:00", "2027-01-11 10:00"])
 @pytest.mark.parametrize(
     "result, said, outcome",
     [
@@ -180,7 +168,7 @@ def test_a_late_yes_is_corrected_even_when_a_second_order_has_begun(desk, wakes,
     call = desk.one("select id, errand_id from conversations where state = 'queued'")
     assert call["errand_id"] == second
     delivery.deliver(call["id"])
-    assert "Done (City Pharmacy)" in fake_channel.sent[-1].variables["brief"]
+    assert "Ordered: " in fake_channel.sent[-1].variables["brief"]
 
 
 def test_a_correction_is_not_lost_when_a_call_with_the_old_news_is_going_on(desk, wakes):

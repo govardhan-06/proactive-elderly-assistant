@@ -66,6 +66,11 @@ def build(tx: Tx, conversation_id: int) -> Outgoing:
             raise NothingToSay
         said["brief"] = "\n".join(filter(None, [call_them(person), said["brief"], *news]))
         said["known_facts"] = known_facts(tx, person["id"])
+    # nobody can be talked out of what was never handed over
+    secret = [person["phone"], person["family_phone"]]
+    if agent == "elder":
+        secret += [*address_parts(person), *phone_numbers(said["brief"])]
+    said = {name: without(text, [value for value in secret if value]) for name, text in said.items()}
     return Outgoing(
         ref=str(call["ref"]),
         agent=agent,
@@ -140,7 +145,7 @@ def mentions(text: str, values: list[str]) -> bool:
 def without(text: str, values: list[str]) -> str:
     for value in sorted(values, key=len, reverse=True):
         text = _pattern(value).sub("", text)
-    return " ".join(text.split())
+    return "\n".join(" ".join(line.split()) for line in text.splitlines())
 
 
 def phone_numbers(text: str) -> list[str]:

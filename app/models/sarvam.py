@@ -117,14 +117,14 @@ class SarvamModels:
         if not items or inp.purpose == "inbound":  # there is no errand of the call it could be confused with
             return items, [used]
         questions = {
-            str(i): _noul(JUDGE["questions"]["wish_new"], wish=_plain(item.text))
+            f"wish_new:{i}": _noul(JUDGE["questions"]["wish_new"], wish=_plain(item.text))
             for i, item in enumerate(items)
         }
         scores, judged = self.client.judge(text, questions)
         new = [
             i
             for i, item in enumerate(items)
-            if scores[str(i)] >= rules.AT["wish_new"] and not _is_this_errand(item, inp)
+            if scores[f"wish_new:{i}"] >= rules.AT["wish_new"] and not _is_this_errand(item, inp)
         ]
         return _only(items, new), [used, judged]
 

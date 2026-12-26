@@ -25,6 +25,8 @@ def work_out(errand: ErrandFacts, giving_up: bool = False) -> str | None:
     unanswered = MAX_UNANSWERED - 1 if giving_up else MAX_UNANSWERED
     if errand.kind not in errand_types.load():
         return "needs_family"
+    if errand.fraud == "yes":
+        return "fraud"
     if errand.commitment == "confirmed":
         return "done"
     if errand.commitment == "unknown":
@@ -40,7 +42,7 @@ def work_out(errand: ErrandFacts, giving_up: bool = False) -> str | None:
     if errand.commitment == "refused":
         return "refused"
     if errand.fraud != "no":
-        return "fraud" if errand.fraud == "yes" else "stopped_unsure"
+        return "stopped_unsure"
     if errand.she_said_no:
         return "declined"
     if errand.service_said == "refused":
