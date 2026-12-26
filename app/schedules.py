@@ -19,6 +19,7 @@ REMINDER_GAP = timedelta(minutes=10)
 ALERT_GAP = timedelta(minutes=5)
 ALERT_LASTS = timedelta(hours=24)
 TRIES = 3
+UNKNOWN_HEARD_A_DAY = 5
 SCAN_SECONDS = 30
 
 log = logging.getLogger(__name__)
@@ -126,7 +127,7 @@ def _repeat(start: datetime, repeat: str, n: int) -> datetime | None:
 
 # a plain reminder is waiting when it fired, was not heard, and no call that carries it is still coming
 WAITING_REMINDERS = (
-    "select r.id, r.person_id, r.text, r.tries, r.created_by, calls.last_at from reminders r"
+    "select r.id, r.person_id, r.text, r.tries, calls.last_at from reminders r"
     " cross join lateral (select max(coalesce(c.ended_at, c.started_at)) as last_at,"
     "   coalesce(bool_or(c.state in ('queued', 'starting', 'active')"
     "     or (c.state = 'ended' and c.result = 'connected' and c.read_at is null)), false) as coming"
@@ -162,9 +163,11 @@ def _ring_her(person_id: int) -> None:
             [person_id, phone],
         ).fetchone()
         if call is None:
-            # one she chose herself may ring outside call hours, so ask about that one
-            asked = next((row for row in ready if row["created_by"] == "person"), ready[0])
-            verdict = guard.may_contact(tx, person_id, phone, "tell_elder", reminder_id=asked["id"])
+            # some may ring outside call hours and some may not; one that may is enough
+            for row in ready:
+                verdict = guard.may_contact(tx, person_id, phone, "tell_elder", reminder_id=row["id"])
+                if verdict.status == "yes":
+                    break
             if verdict.status == "never":
                 for row in ready:
                     _give_up(tx, row)
@@ -173,7 +176,7 @@ def _ring_her(person_id: int) -> None:
             call = tx.execute(
                 "insert into conversations (person_id, purpose, other_number, try, state, cost_paise)"
                 " values (%s, 'tell_elder', %s, %s, 'queued', %s) returning id",
-                [person_id, phone, asked["tries"] + 1, guard.worst_cost_paise("tell_elder")],
+                [person_id, phone, row["tries"] + 1, guard.worst_cost_paise("tell_elder")],
             ).fetchone()
         for row in ready:
             tx.execute(
@@ -200,15 +203,18 @@ def _give_up(tx: Tx, reminder: dict) -> None:
 # ---- red alerts --------------------------------------------------------------------
 
 # Alerts of one kind share a call, about the newest. Those a stranger caused by ringing us (a caller who is
-# not her) also share one ring a day, or anyone could make us ring her family all night. They are counted
-# apart, so they never use up a try of her own.
-STRANGER = "coalesce(({}.evidence->>'stranger')::boolean, false)"
+# not her) are counted per number and day: an emergency rings until somebody answers, at most 3 times, a
+# fraud once. Numbers that are not in her contacts also share a ceiling. None of it touches her own alerts.
+STRANGER = "coalesce(({0}.evidence->>'stranger')::boolean, false)"
+UNKNOWN = STRANGER + " and not coalesce(({0}.evidence->>'known_number')::boolean, false)"
+CALLER = "case when " + STRANGER + " then {0}.evidence->>'number' else '' end"
 UNHEARD_ALERTS = (
     "select e.*, p.family_phone, calls.newest_try from"
-    f" (select distinct on (person_id, kind, {STRANGER.format('events')}) id, person_id, kind,"
-    f"   {STRANGER.format('events')} as stranger from events"
+    f" (select distinct on (person_id, kind, {STRANGER.format('events')}, {CALLER.format('events')})"
+    f"   id, person_id, kind, {STRANGER.format('events')} as stranger, {UNKNOWN.format('events')} as unknown,"
+    f"   {CALLER.format('events')} as caller from events"
     "   where level = 'red' and kind in ('emergency', 'fraud') and created_at > %(day_ago)s"
-    f"   order by person_id, kind, {STRANGER.format('events')}, id desc) e"
+    f"   order by person_id, kind, {STRANGER.format('events')}, {CALLER.format('events')}, id desc) e"
     " join people p on p.id = e.person_id"
     " cross join lateral (select count(*) filter (where c.state <> 'cancelled') as tries,"
     "   coalesce(max(c.try), 0) as newest_try, coalesce(bool_or(c.heard), false) as heard,"
@@ -217,17 +223,25 @@ UNHEARD_ALERTS = (
     "     or (c.state = 'ended' and c.result = 'connected' and c.read_at is null)), false) as coming"
     "   from conversations c join events about on about.id = c.event_id"
     "   where about.id = e.id or (e.stranger and about.person_id = e.person_id and about.kind = e.kind"
-    f"     and {STRANGER.format('about')}"
+    f"     and {STRANGER.format('about')} and about.evidence->>'number' = e.caller"
     "     and coalesce(c.ended_at, c.started_at, 'infinity') > %(day_ago)s)) calls"
     " where p.family_phone is not null and not calls.heard and not calls.coming"
-    " and calls.tries < case when e.stranger then 1 else %(tries)s end"
+    " and calls.tries < case when e.stranger and e.kind = 'fraud' then 1 else %(tries)s end"
     " and (calls.last_at is null or calls.last_at <= %(gap_ago)s)"
+    " and (not e.unknown or %(ceiling)s > (select count(*) from conversations c"
+    "   join events about on about.id = c.event_id where about.person_id = e.person_id and c.heard"
+    f"   and {UNKNOWN.format('about')} and coalesce(c.ended_at, c.started_at) > %(day_ago)s))"
 )
 
 
 def _unheard() -> dict:
     now = clock.now()
-    return {"day_ago": now - ALERT_LASTS, "tries": TRIES, "gap_ago": now - ALERT_GAP}
+    return {
+        "day_ago": now - ALERT_LASTS,
+        "tries": TRIES,
+        "gap_ago": now - ALERT_GAP,
+        "ceiling": UNKNOWN_HEARD_A_DAY,
+    }
 
 
 def _ring_family() -> None:
