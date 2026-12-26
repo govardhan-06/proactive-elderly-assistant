@@ -52,7 +52,9 @@ BAD = [
 def test_good_numbers_are_accepted(tx, make, at, written, number):
     at("2027-01-10 11:00")
     assert normal_number(written) == number
-    assert may_contact(tx, make.person(), written, "ask_service").status == "yes"
+    her = make.person()
+    make.contact(her, phone=number)
+    assert may_contact(tx, her, written, "ask_service").status == "yes"
 
 
 @pytest.mark.parametrize("written", BAD)
@@ -61,10 +63,14 @@ def test_bad_numbers_are_refused(tx, make, at, written):
     with pytest.raises(BadNumber) as refused:
         normal_number(written)
     assert not written or written not in str(refused.value)  # the message may be logged
-    assert may_contact(tx, make.person(), written, "ask_service").status == "never"
+    verdict = may_contact(tx, make.person(), written, "ask_service")
+    assert (verdict.status, verdict.reason) == ("never", str(refused.value))
 
 
 def test_our_own_number_is_never_called(tx, make, at, monkeypatch):
     at("2027-01-10 11:00")
     monkeypatch.setattr(settings, "sarvam_phone_number", "91 80000 00001")
-    assert may_contact(tx, make.person(), OUR_NUMBER, "ask_service").status == "never"
+    her = make.person()
+    make.contact(her, phone=OUR_NUMBER)
+    verdict = may_contact(tx, her, OUR_NUMBER, "ask_service")
+    assert (verdict.status, verdict.reason) == ("never", "that is our own number")
