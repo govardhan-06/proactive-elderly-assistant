@@ -41,7 +41,7 @@ OUTCOMES = {
     "confirmed": ("done", "info", ordered("confirmed")),
     "commit unclear": ("unknown", "amber", ordered("unknown")),
     "commit lost": ("unknown", "amber", ordered("placing", state="lost")),
-    "commit read as fraud": ("unknown", "amber", ordered("placing", **CONNECTED, reading=FRAUD)),
+    "commit read as fraud": ("fraud", "red", ordered("placing", **CONNECTED, reading=FRAUD)),
     "commit not read": ("unknown", "amber", ordered("placing", **CONNECTED)),
     "commit refused": ("refused", "info", ordered("refused")),
     "commit never connected": ("unreachable", "amber", commit_missed),

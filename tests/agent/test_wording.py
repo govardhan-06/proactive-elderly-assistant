@@ -58,6 +58,27 @@ def test_a_service_hears_the_address_only_when_something_or_somebody_comes_to_th
     assert "Testa Person" in out.variables["may_share"] and "Ammachi" not in str(out)
 
 
+def test_nobody_can_fish_for_a_phone_number_or_an_address(full):
+    """The voice agent cannot read out what it was never given, whoever asks and however."""
+    number = full.phone[3:]
+    said_by_them = f"I live at 12 Rose Street, ring {number[:5]} {number[5:]} or 98765 43210"
+    item = full.item("tell_family", text=said_by_them)
+    full.make.row("memory", person_id=full.her, kind="fact", key="note", value=said_by_them, source="setup")
+    full.errand(wants=None, outcome="answered", answer=said_by_them, goal=said_by_them)
+    order, commitment = full.committed(kind="general", details={"request": said_by_them})
+    for purpose, about in (
+        ("ask_elder", {"errand": full.errand(confirmed=False, goal=said_by_them)}),
+        ("tell_elder", {}),
+        ("tell_family", {"item_id": item}),
+    ):
+        call = full.call(purpose, **about)
+        text = str(wording.build(full.tx, call).variables)
+        full.tx.execute("update conversations set state = 'cancelled' where id = %s", [call])
+        assert "Rose Street" not in text and not wording.phone_numbers(text.split("'purpose'")[1])
+    to_the_shop = str(wording.build(full.tx, full.call("commit", order, commitment_id=commitment)).variables)
+    assert number[:5] not in to_the_shop and full.family_phone[3:] not in to_the_shop
+
+
 @pytest.mark.parametrize("language, first", [("English", "Hello"), ("Odia", "")])
 def test_each_call_opens_with_the_sentence_of_its_language(full, language, first):
     full.tx.execute("update people set language = %s, called = 'Ammachi' where id = %s", [language, full.her])

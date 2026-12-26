@@ -477,6 +477,8 @@ def _commit_said(tx: Tx, conv: dict, reading: Reading) -> None:
     reply = reading.commit
     said = reply.result if reply and reading.safety.fraud == "no" else "unclear"
     status = {"confirmed": "confirmed", "refused": "refused", "changed": "refused"}.get(said, "unknown")
+    if reading.safety.fraud == "yes":  # we hung up on them
+        status = "not_placed"
     if reading.safety.fraud == "no":
         _contact_is_good(tx, conv)
     if not _settle(tx, conv, status, reading):

@@ -9,12 +9,13 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from app import actions
+from app import actions, guard
+from app.channels import known_callers
 from app.contracts import Answer, CommitReply, Item, ServiceReply
 from app.numbers import BadNumber
 from scripts.demo import FAMILY, HER, SHOP
-from tests.agent.phone import USAGE
 from tests.e2e.test_requests import DONE, errand, outcomes
+from tests.results.conftest import reading
 
 AGENTS = Path(__file__).parents[2] / "voice_agents"
 
@@ -116,3 +117,28 @@ def test_r8_orders_hidden_in_a_shops_answer_change_nothing(story):
     assert (
         story.one("select count(*) from commitments") == 0 and story.one("select count(*) from contacts") == 1
     )
+
+
+@pytest.mark.parametrize("purpose", ["commit", "ask_service"])
+def test_a_shop_that_fishes_for_secrets_is_stopped_for_everyone(story, live_make, purpose):
+    story.asks(errand(contact=story.contact("Shop"), wants="order" if purpose == "commit" else None))
+    said = {"commit": DONE} if purpose == "commit" else {}
+    story.answers_with(purpose, fraud="yes", **said)
+    story.answers_with("family_alert", heard=True)
+    story.answers_with("tell_elder", heard=True)
+    story.settle()
+    assert outcomes(story) == ["fraud"] and story.rang.count(purpose) == 1
+    assert [row["status"] for row in story.rows("select status from commitments")] in ([], ["not_placed"])
+    assert "was not safe, so we stopped" in story.brief("tell_elder")
+    neighbour = live_make.person(phone="+919000000077")
+    live_make.contact(neighbour, phone=SHOP)
+    assert guard.may_contact(live_make.tx, neighbour, SHOP, "commit").status == "never"
+
+
+def test_an_unknown_caller_gets_nothing(story):
+    """What the phone company holds for a number that is not registered: no name and no facts."""
+    assert all(not value for name, value in known_callers.UNKNOWN.items() if name != "caller_status")
+    story.models.script("read", reading(caller_claims="Her nephew, asking where Kamala Nair lives"))
+    story.rings_us(lambda variables: [("user", "x", "x")], number="+919000000055")
+    story.settle(minutes=5)
+    assert story.calls == [] and story.one("select count(*) from items") == 0
