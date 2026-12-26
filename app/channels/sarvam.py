@@ -3,6 +3,8 @@
 Errors never carry a number, a token or what was said. Provider times are real time, not `clock.now()`.
 """
 
+import csv
+import io
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +25,12 @@ from app.numbers import BadNumber, normal_number
 
 RESULTS = ("connected", "no_answer", "busy", "failed")
 KNOWN_CALLER_VARIABLES = ("caller_status", "errand_guide")
+CALLER_FIELDS = ("caller_status", "speaking_to", "known_facts", "errand_guide")
+CALLER_COLUMNS = {
+    "phone_number": {"column_name": "phone"},
+    "app_variables": {name: {"column_name": name} for name in CALLER_FIELDS},
+    "app_overrides": {"initial_language_name": {"column_name": "language"}},
+}
 ROLES = {"agent": "agent", "assistant": "agent", "user": "user"}
 NEEDED = (
     "sarvam_voice_api_key",
@@ -137,8 +145,14 @@ class SarvamChannel:
         path = f"/scheduling{self.workspace}/deployments/{lines[0]}/cohorts"
         batches = []
         for start in range(0, len(users), 1000):
-            body = {"name": f"{name} {start}", "users": users[start : start + 1000]}
-            response = self.http.post(f"{path}/stream", json=body)
+            response = self.http.post(  # not /stream: Sarvam refuses every request there for incoming lines
+                f"{path}/upload",
+                data={"name": f"{name} {start}"},
+                files={
+                    "cohort_file": ("callers.csv", _callers_csv(users[start : start + 1000])),
+                    "cohort_transformation_file": ("columns.json", json.dumps(CALLER_COLUMNS)),
+                },
+            )
             batches.append(f"{path}/{response.raise_for_status().json()['cohort_id']}")
         return batches
 
@@ -168,6 +182,16 @@ class SarvamChannel:
     def _analytics(self, app_id: str, what: str, params: dict | None = None) -> dict:
         path = f"/analytics/v1/{settings.sarvam_org_id}/{settings.sarvam_workspace_id}/{app_id}/{what}"
         return self.http.get(path, params=params).raise_for_status().json()
+
+
+def _callers_csv(users: list[dict[str, Any]]) -> str:
+    file = io.StringIO()
+    writer = csv.DictWriter(file, ["phone", "language", *CALLER_FIELDS])
+    writer.writeheader()
+    for user in users:
+        language = user.get("app_overrides", {}).get("initial_language_name", "")
+        writer.writerow({"phone": user["user_phone_number"], "language": language} | user["app_variables"])
+    return file.getvalue()
 
 
 def read_outbound(payload: dict, number: str) -> ConversationResult:
