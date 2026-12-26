@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from app import actions, clock, db, errand_types, guard, models, schedules, state
+from app import actions, clock, db, errand_types, guard, models, providers, schedules, state
 from app.contracts import (
     ConversationResult,
     ErrandType,
@@ -137,11 +137,7 @@ def _read_input(tx: Tx, conv: dict, result: ConversationResult) -> ReadInput:
     if person and _is_her(tx, conv):  # only a call with her may refer to these
         ids = [person["id"]]
         about_her = {
-            "contacts": tx.execute(
-                "select id, name, kind, used_at is null as is_new from contacts"
-                " where person_id = %s order by id",
-                ids,
-            ).fetchall(),
+            "contacts": providers.contacts_to_use(tx, person["id"]),
             "errands": [
                 state.errand_view(tx, row["id"])
                 for row in tx.execute(
@@ -342,6 +338,9 @@ def _safety(tx: Tx, conv: dict, reading: Reading, her: bool) -> None:
             guard.block_number(tx, conv["other_number"], direction, "fraud on a call")
         except BadNumber:  # a hidden number cannot be blocked
             pass
+        if purpose in SERVICE:
+            why = safety.fraud_reason or "We stopped a call with them as a scam."
+            providers.report(tx, conv["person_id"], conv["contact_id"], why, automatic=True)
         return
     if her:
         who = f"{_name(tx, conv['person_id'])}'s own phone"

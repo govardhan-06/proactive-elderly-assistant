@@ -37,7 +37,8 @@ def is_stopped(her):
 
 def test_every_operator_page_and_control_is_tested_here():
     found = {route.path for route in router.routes if route.path.startswith("/operator")}
-    assert found == {"/operator", "/operator/login", *CONTROLS}
+    reports = "/operator/reports/{row_id}"  # in test_ratings_and_reports.py
+    assert found == {"/operator", "/operator/login", reports, *CONTROLS}
 
 
 def test_stop_takes_one_click_and_start_asks_first(her, operator, at):

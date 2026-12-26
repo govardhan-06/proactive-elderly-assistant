@@ -24,6 +24,7 @@ create table providers (  -- shops and workers who signed up; their phone is als
   areas text not null check (length(areas) <= 300),  -- towns or localities, with commas
   hours text not null default '' check (length(hours) <= 100),
   is_open boolean not null default true,  -- takes requests now
+  blocked_at timestamptz,  -- by our team, for everybody
   password_hash text not null,
   created_at timestamptz not null default now()
 );
@@ -100,6 +101,7 @@ create table errands (
   status text not null default 'open' check (status in ('open','closed')),
   outcome text check (outcome in ('done','answered','declined','not_approved','unreachable','refused','unclear','unknown','fraud','stopped_unsure','cancelled','needs_family','not_allowed')),
   answer text,
+  stars smallint check (stars between 1 and 5),  -- what the family gave the provider for it
   created_at timestamptz not null default now(), closed_at timestamptz,
   check (status = 'open' or (outcome is not null and closed_at is not null)),
   unique (id, person_id),
@@ -217,6 +219,17 @@ end $$;
 create trigger commitments_asked before insert on commitments for each row execute function commitment_needs_their_word();
 create unique index commitments_one_live on commitments (errand_id) where status in ('placing','confirmed','unknown');
 alter table conversations add foreign key (commitment_id, errand_id, contact_id) references commitments (id, errand_id, contact_id);
+create table reports (  -- a problem with a provider: that person never gets them again, and our team looks into it
+  id bigint generated always as identity primary key,
+  person_id bigint not null references people, provider_id bigint not null references providers,
+  errand_id bigint,
+  text text not null check (length(text) <= 1000),
+  automatic boolean not null default false,  -- a call we stopped as a scam, not something the family wrote
+  created_at timestamptz not null default now(),
+  closed_at timestamptz,
+  cleared boolean not null default false,  -- closed as no problem: that person may get them again
+  foreign key (errand_id, person_id) references errands (id, person_id)
+);
 create table wakeups (
   id bigint generated always as identity primary key,
   person_id bigint not null references people,

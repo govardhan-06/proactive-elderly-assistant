@@ -11,6 +11,7 @@
 <details id="history-errand-{{ e.it.id }}"><summary><b>{{ e.it.goal | hide_numbers }}</b>. {{ e.it.status.line | hide_numbers }}</summary>
 {% if e.it.status.why %}<p>{{ e.it.status.why | hide_numbers }}</p>{% endif %}
 {{ parts.errand_body(e.it, lang, when) }}</details>
+{{ parts.stars(e.it, csrf, "/history") }}
 {% elif e.what == "request" %}
 You asked: {{ e.it.text | hide_numbers }}{% if e.it.reading %}<p class="soft">Reading your request</p>{% endif %}{{ parts.item_list(e.it["items"]) }}
 {% else %}{{ parts.entry(e.it, lang) }}{% endif %}

@@ -3,7 +3,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from app import clock
+from app import clock, providers
 from app.config import settings
 from app.contracts import Purpose, Verdict
 from app.db import FOREVER, Tx
@@ -119,6 +119,8 @@ def _never_a_service(tx: Tx, ids: dict) -> str | None:
         "select 1 from blocked_numbers where phone = %(number)s and direction = 'out'", ids
     ).fetchone():
         return "that number is blocked"
+    if providers.is_stopped(tx, ids["person"], ids["number"]):
+        return "they reported that provider, or we blocked it"
     return None
 
 

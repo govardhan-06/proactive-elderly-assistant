@@ -31,6 +31,10 @@ HEADERS = {
 SAID = {  # shown once after a form; the address only carries the name
     "asked": "Sent. The assistant will start on it within a minute.",
     "contact": "Number saved.",
+    "rated": "Thank you. It helps to choose who is rung next time.",
+    "reported": "Thank you. They are not used for you again, and our team looks into it.",
+    "blocked": "Blocked for everybody. Their open requests stop.",
+    "cleared": "Closed. That family may get them again.",
     "joined": f"You’ve joined. Keep your phone near: {words.FOR_SERVICES} rings you when somebody nearby"
     " needs you.",
     "details": "Your details are saved.",
@@ -569,6 +573,41 @@ def cancel_errand(row_id: int, session: FamilyForm):
     return go("/", "errand_cancelled" if done else "maybe_done")
 
 
+@router.post("/errands/{row_id}/stars")
+def rate_provider(row_id: int, session: FamilyForm, stars: Text = "", back: Text = "/"):
+    with db.transaction() as tx:
+        db.lock_person(tx, session["id"])
+        done = stars in ("1", "2", "3", "4", "5") and providers.rate(tx, session["id"], row_id, int(stars))
+    return go("/history" if back == "/history" else "/", "rated" if done else "gone")
+
+
+@router.get("/places/{row_id}/report")
+def report_form(request: Request, row_id: int, session: Family):
+    return _report_page(request, session, row_id)
+
+
+def _report_page(request: Request, session: dict, row_id: int, problem: str = "") -> HTMLResponse:
+    with db.transaction() as tx:
+        contact = views.provider_contact(views.Viewer(tx, session["id"]), row_id)
+    if contact is None:
+        raise HTTPException(404)
+    status_code = 400 if problem else 200
+    return show(request, "report", status_code, csrf=session["csrf"], contact=contact, problem=problem)
+
+
+@router.post("/places/{row_id}/report")
+def report_provider(request: Request, row_id: int, session: FamilyForm, text: Text = ""):
+    text = clean(text)
+    if not text or len(text) > 1000:
+        return _report_page(request, session, row_id, "Please say what happened, in up to 1,000 characters.")
+    with db.transaction() as tx:
+        db.lock_person(tx, session["id"])
+        if not providers.report(tx, session["id"], row_id, text):
+            raise HTTPException(404)
+        actions.defer(tx, session["id"], clock.now())  # what is open with them ends now
+    return go("/places", "reported")
+
+
 @router.post("/pause")
 def pause(session: FamilyForm):
     with db.transaction() as tx:
@@ -614,6 +653,16 @@ def start_calls(request: Request, session: OperatorForm, sure: Text = ""):
             actions.start_everything(tx)
             actions.record_event(tx, None, "calls_started", "The operator started calls again.")
     return go("/operator", "started")
+
+
+@router.post("/operator/reports/{row_id}")
+def settle_report(row_id: int, session: OperatorForm, what: Text = ""):
+    if what not in ("block", "clear"):
+        return go("/operator", "gone")
+    with db.transaction() as tx:
+        for person_id in providers.close_report(tx, row_id, block=what == "block"):
+            actions.defer(tx, person_id, clock.now())
+    return go("/operator", "blocked" if what == "block" else "cleared")
 
 
 def _calls_stopped(tx: db.Tx) -> bool:

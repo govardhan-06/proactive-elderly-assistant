@@ -62,6 +62,7 @@ def test_every_page_and_form_is_in_these_lists():
     routes = {(method, route.path) for route in router.routes for method in route.methods - {"HEAD"}}
     outside = {("GET", "/login"), ("POST", "/login"), ("POST", "/logout"), ("GET", "/static/{name}")}
     outside |= {(m, p) for m, p in routes if p.startswith(("/join/", "/provider"))}  # see test_providers.py
+    outside |= {(m, p) for m, p in routes if p.endswith(("/report", "/stars"))}  # test_ratings_and_reports.py
     operator = {(m, p) for m, p in routes if p.startswith("/operator")}
     known = {("GET", p) for p in PAGES} | {("POST", p.replace("{id}", "{row_id}")) for p in FORMS}
     assert routes - outside - operator == known
