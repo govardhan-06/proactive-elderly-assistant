@@ -165,14 +165,17 @@ class World:
             self.answers.remove(found)
         else:
             self.surprises.append(about)
-        script = found and found[1]
+        # a call nobody planned still finds her at home, so that the story goes on
+        script = (
+            found[1] if found else {"ask_details": she_is_asked(YES), "tell_elder": she_is_told}.get(about)
+        )
         lines = script(said) if script else []
         title = f"WE RING {said['speaking_to']} ({about.replace('_', ' ')})" + (
             "" if script else ": nobody answers"
         )
         self._told(title, lines)
         if not found:
-            self.show(f"    !! not expected. The voice agent was given: {said['brief']}")
+            self.show(f"    !! this call was not expected. The voice agent was given: {said['brief']}")
         self.now += timedelta(seconds=8 * len(lines) or 30)
         payload = {
             "attempt_id": f"attempt-{out.ref}",
