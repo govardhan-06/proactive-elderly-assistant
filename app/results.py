@@ -477,7 +477,7 @@ def _commit_said(tx: Tx, conv: dict, reading: Reading) -> None:
     reply = reading.commit
     said = reply.result if reply and reading.safety.fraud == "no" else "unclear"
     status = {"confirmed": "confirmed", "refused": "refused", "changed": "refused"}.get(said, "unknown")
-    if reading.safety.fraud == "yes":  # we hung up on them
+    if reading.safety.fraud == "yes":  # whatever they said, nothing with them counts as ordered
         status = "not_placed"
     if reading.safety.fraud == "no":
         _contact_is_good(tx, conv)
@@ -486,6 +486,8 @@ def _commit_said(tx: Tx, conv: dict, reading: Reading) -> None:
     if status == "unknown":
         return
     _correct(tx, conv, status)
+    if reply is None:
+        return
     tx.execute(
         "update commitments set amount_paise = %s, when_text = %s where id = %s",
         [reply.amount_paise, reply.when_text, conv["commitment_id"]],

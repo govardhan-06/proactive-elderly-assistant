@@ -237,6 +237,8 @@ def test_details_from_somebody_else_are_ignored(desk):
         ({"commit": CommitReply(result="changed")}, "refused"),
         ({"commit": None}, "unknown"),
         ({"commit": CommitReply(result="confirmed"), "fraud": "yes"}, "not_placed"),
+        ({"commit": CommitReply(result="unclear"), "fraud": "yes"}, "not_placed"),
+        ({"commit": None, "fraud": "yes"}, "not_placed"),
         ({"commit": CommitReply(result="confirmed"), "fraud": "unsure"}, "unknown"),
     ],
 )

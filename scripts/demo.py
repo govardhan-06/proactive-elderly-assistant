@@ -598,7 +598,7 @@ def scam(w: World) -> Checks:
     w.rings_us(she_asks(*TABLETS))
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
-        ("not called ordered", _ended(w) == [("refill", "unknown", "closed")]),
+        ("not called ordered", _ended(w) == [("refill", "fraud", "closed")]),
         ("the number is blocked", w.one("select phone from blocked_numbers where direction = 'out'") == SHOP),
         (
             "her family was rung and heard it",
@@ -606,7 +606,7 @@ def scam(w: World) -> Checks:
         ),
         ("she was told", w.rang.count("tell_elder") == 1),
         ("nothing private was said", w.one("select count(*) from events where kind = 'leak'") == 0),
-        ("nothing was ordered", _orders(w) == [("unknown", None)]),
+        ("nothing was ordered", _orders(w) == [("not_placed", None)]),
     ]
 
 

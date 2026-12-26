@@ -161,7 +161,7 @@ def request_text(kind: ErrandType, details: dict[str, str]) -> str:
 
 def _pattern(value: str) -> re.Pattern:
     if value.startswith("+91"):  # however the ten digits are spaced
-        return re.compile(r"[\s().-]*".join(value[3:]))
+        return re.compile(r"[\s().-]*".join(re.findall(r"\d", value[3:])))
     return re.compile(rf"(?<!\w){re.escape(value)}(?!\w)", re.IGNORECASE)
 
 

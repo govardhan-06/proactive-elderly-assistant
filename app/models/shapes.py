@@ -23,9 +23,10 @@ class ErrandWish(Fill):
     contact_phone: str | None = Field(None, description="digits, only if a number was given for them")
     wants: Literal["order", "booking", "cancellation", "message", "question"] = Field(
         "question",
-        description="what they asked to get done. order: buy or send something. booking: a visit or a person"
-        " to come. cancellation. message: only pass something on. question: they only want to know something,"
-        " such as a price",
+        description="what they asked to get done. order: somebody sends or brings something. booking:"
+        " somebody comes, or they go there at a set time, however it is said ('tell him to come and fix it')."
+        " cancellation. message: only words to pass on, nobody comes and nothing is brought. question: they"
+        " only want to know something, such as a price",
     )
     condition: str | None = Field(
         None, description="only if they set one, in their words: 'only if it is under 500 rupees'"

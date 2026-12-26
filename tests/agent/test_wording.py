@@ -79,6 +79,11 @@ def test_nobody_can_fish_for_a_phone_number_or_an_address(full):
     assert number[:5] not in to_the_shop and full.family_phone[3:] not in to_the_shop
 
 
+@pytest.mark.parametrize("number", ["+91 (98765 43210", "+91)98765-43210"])
+def test_an_oddly_written_number_never_stops_a_call(number):
+    assert "43210" not in wording.without(f"ring {number} please", [number])
+
+
 @pytest.mark.parametrize("language, first", [("English", "Hello"), ("Odia", "")])
 def test_each_call_opens_with_the_sentence_of_its_language(full, language, first):
     full.tx.execute("update people set language = %s, called = 'Ammachi' where id = %s", [language, full.her])
