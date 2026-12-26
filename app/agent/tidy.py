@@ -20,7 +20,7 @@ from app.state import State, load_state
 RESULT_IS_THERE = ("done", "answered")
 LONGEST_UNPROVEN_PAUSE = timedelta(hours=24)  # anyone can fake her number and silence her reminders
 CANCELLED = "Cancelled."
-MAYBE_PLACED = "This may already have been placed, so it could not be cancelled. Please check with them."
+MAYBE_PLACED = "This may already have been placed, so it could not be stopped. Please check with them."
 
 
 def tidy(tx: Tx, wakeup_id: int) -> tuple[State, Rules]:
@@ -91,6 +91,12 @@ def _settle(tx: Tx, state: State) -> bool:
 def _settle_errands(tx: Tx, state: State) -> bool:
     changed = False
     for errand in state.errands:
+        if errand.lapsed_commitment_id:  # makes room for a new yes; the facts already leave it out
+            tx.execute(
+                "update commitments set status = 'not_placed', updated_at = %s"
+                " where id = %s and status = 'placing'",
+                [state.now, errand.lapsed_commitment_id],
+            )
         if errand.outcome is None:
             if outcome := outcomes.work_out(errand):
                 outcomes.save(tx, state.person_id, errand, outcome)
@@ -120,7 +126,9 @@ def _settle_items(tx: Tx, state: State) -> bool:
             continue
         if item.type == "errand" and not item.errand.allowed:
             errands.open_item(tx, state, item_id, outcome="not_allowed")
-        elif item.type == "change" and item.change.action != "update":
+        elif item.type == "change" and item.change.action == "update":
+            _stop_old_order(tx, state, item_id)
+        elif item.type == "change":
             _apply_change(tx, state, item_id)
         elif item.type == "tell_family" and state.item_facts[item_id].heard:
             close_item(tx, item_id)
@@ -153,6 +161,22 @@ def _drop_what_waited_in_vain(tx: Tx, state: State) -> None:
         actions.record_event(tx, state.person_id, "dropped", text)
 
 
+def _stop_old_order(tx: Tx, state: State, item_id: int) -> None:
+    """A change to an errand whose order may go out any moment does not wait for the model."""
+    change = state.item(item_id).change
+    errand = next((e for e in state.errands if e.id == change.errand_id), None)
+    if not errand or errand.outcome or errand.commitment != "placing" or errand.commit_unsure:
+        return
+    if errands.new_details(errand, change.details) and not errands.change_errand(tx, state, item_id):
+        _show_result(tx, item_id, MAYBE_PLACED)
+
+
+def _show_result(tx: Tx, item_id: int, text: str) -> None:
+    """The page shows it in place of "Done."."""
+    saved = Jsonb({"answer": {"text": text}})
+    tx.execute("update items set data = data || %s where id = %s", [saved, item_id])
+
+
 def _apply_change(tx: Tx, state: State, item_id: int) -> None:
     """Stopping is always safe, so it needs no model. An unclear cancel stops all that can be stopped."""
     change = state.item(item_id).change
@@ -177,9 +201,8 @@ def _apply_change(tx: Tx, state: State, item_id: int) -> None:
     if unproven:
         text = f"A call from her number asked for this, and we cannot be sure it was her: {text}"
         actions.record_event(tx, state.person_id, "unconfirmed_change", text, level="amber")
-    if result:  # the page shows it in place of "Done."
-        saved = Jsonb({"answer": {"text": result}})
-        tx.execute("update items set data = data || %s where id = %s", [saved, item_id])
+    if result:
+        _show_result(tx, item_id, result)
     close_item(tx, item_id)
 
 

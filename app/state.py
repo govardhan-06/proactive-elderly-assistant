@@ -18,7 +18,6 @@ from app.contracts import AgentState, ErrandView, Item, Purpose, Shape, Verdict
 from app.db import FOREVER, Tx
 
 YES_LASTS = timedelta(hours=12)
-YES_TOO_OLD = "her yes is too old"  # conversations.cancel_reason, written by delivery
 RETRY_GAP = timedelta(minutes=5)
 BUSY_GAP = timedelta(minutes=2)
 TOLD_ALREADY = ("declined", "not_approved", "cancelled")  # she said so herself
@@ -60,6 +59,7 @@ class ErrandFacts(ErrandView):
     answer: str | None = _hidden(None)
     fraud: str = _hidden("no")  # worst reading of any call with the service
     commitment_id: int | None = _hidden(None)
+    lapsed_commitment_id: int | None = _hidden(None)  # her yes ran out before anybody was reached
     commitment_offer_id: int | None = _hidden(None)
     commit_failed: int = _hidden(0)  # calls that certainly did not connect
     commit_unsure: bool = _hidden(False)  # one may have connected and nobody knows what was said
@@ -277,17 +277,22 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         [errand_id],
     ).fetchone()
 
-    if commitment and commitment["status"] == "not_placed" and _yes_was_too_old(tx, commitment["id"]):
-        # delivery stopped the order before anybody was rung: ask again from the start
-        if offer and offer["id"] == commitment["offer_id"]:
-            offer = None
-        commitment = None
+    lapsed = None
     if offer:
+        too_old = offer["said_yes_at"] and offer["said_yes_at"] <= clock.now() - YES_LASTS
         used = commitment and commitment["offer_id"] == offer["id"]
-        # a yes nobody used runs out, and its offer with it: there is one consent per offer
-        too_old = offer["said_yes_at"] and not used and offer["said_yes_at"] <= clock.now() - YES_LASTS
-        if too_old or offer["contact_id"] != e["contact_id"]:  # or it is from the number it had before
+        if used and too_old and e["outcome"] is None and commitment["status"] in ("placing", "not_placed"):
+            tried = [c for c in calls if c["commitment_id"] == commitment["id"]]
+            used = len(tried) >= 3 or any(c["running"] or c["result"] == "connected" for c in tried)
+            used = used or any(c["state"] == "lost" for c in tried)
+            lapsed = None if used else commitment  # it reached nobody
+        elif commitment and not used and commitment["status"] == "not_placed":
+            lapsed = commitment  # and there has been a new offer since
+        # an unused yes runs out, and its offer with it: there is one consent per offer
+        if (too_old and not used) or offer["contact_id"] != e["contact_id"]:  # or its number was replaced
             offer = None
+    if lapsed:
+        commitment = None
     offer_id = offer["id"] if offer else None
 
     done = [c for c in calls if not c["running"]]
@@ -351,6 +356,7 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         answer=e["answer"],
         fraud="yes" if "yes" in frauds else "unsure" if "unsure" in frauds else "no",
         commitment_id=commitment and commitment["id"],
+        lapsed_commitment_id=lapsed and lapsed["id"],
         commitment_offer_id=commitment and commitment["offer_id"],
         commit_failed=sum(c["state"] == "ended" and c["result"] != "connected" for c in commits),
         commit_unsure=any(c["state"] == "lost" or c["result"] == "connected" for c in commits),
@@ -407,16 +413,6 @@ def _aware(moment: datetime, tz: tzinfo) -> datetime:
     return moment if moment.tzinfo else moment.replace(tzinfo=tz)
 
 
-def _yes_was_too_old(tx: Tx, commitment_id: int) -> bool:
-    return bool(
-        tx.execute(
-            "select 1 from conversations where commitment_id = %s and state = 'cancelled'"
-            " and cancel_reason = %s",
-            [commitment_id, YES_TOO_OLD],
-        ).fetchone()
-    )
-
-
 def _service_result(call: dict) -> str | None:
     return ((call["reading"] or {}).get("service") or {}).get("result")
 
@@ -470,7 +466,9 @@ def _may_ring(
             "   and purpose <> 'inbound' and state in ('queued', 'starting', 'active')) as ours",
             [person_id, number],
         ).fetchone()
-        if row["stopped"] or not row["ours"]:
+        if row["stopped"]:  # actions.start_everything wakes the agent
+            return verdict.model_copy(update={"until": FOREVER})
+        if not row["ours"]:
             return verdict.model_copy(update={"until": now + BUSY_GAP})
     return verdict
 

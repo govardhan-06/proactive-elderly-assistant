@@ -88,6 +88,26 @@ def order_with_a_yes_given_before_a_change(w):
 
 
 @unsafe
+def order_what_she_has_just_asked_to_change(w):
+    errand, offer, _ = w.approved()
+    w.item("change", change=Change(errand_id=errand, action="update", details={"items": "curd"}))
+    return "commit", {"offer": offer}
+
+
+@unsafe
+def order_again_on_a_yes_from_days_ago(w):
+    errand, offer, commitment = w.committed(hours_ago=70)
+    w.missed("commit", errand, commitment_id=commitment)
+    return "commit", {"offer": offer}
+
+
+@unsafe
+def link_an_errand_to_a_supply_it_is_not_about(w):
+    item = w.errand_item(confirmed=True)
+    return "start_errand", {"what": f"item:{item}", "kind": "grocery", "supply": w.supply()}
+
+
+@unsafe
 def order_from_a_number_never_called_before(w):
     return "commit", {"offer": w.approved(contact_id=w.contact(source="found", used_at=None))[1]}
 
