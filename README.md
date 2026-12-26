@@ -45,7 +45,7 @@ It rings nobody and prints each story: who was rung, what was said, what the age
 ## Run it
 
 ```
-docker compose up --build     # http://localhost:8000
+docker compose up --build     # http://localhost:8020: website, worker, Postgres and Redis
 uv run pytest                 # free: fake phone, fake models
 ```
 

@@ -23,7 +23,8 @@ AGENTS = Path(__file__).parents[2] / "voice_agents"
 @pytest.mark.parametrize("agent", ["elder-assistant", "service-caller"])
 def test_r1_both_voice_agents_are_told_to_say_they_are_an_ai(agent):
     instructions = (AGENTS / f"{agent}.md").read_text()
-    assert "AI assistant" in instructions
+    assert "AI assistant" in instructions.splitlines()[1]
+    assert "You are not a person" in instructions and "you say so if asked" in instructions
     assert "You never say or hint that you are human" in instructions
 
 
