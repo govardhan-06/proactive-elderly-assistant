@@ -38,6 +38,11 @@ NOTHING_DONE = {
 }
 
 
+NEWS_RULE = (
+    "Say how it went in your first sentence. You already have what they asked for, so never ask for it again."
+)
+
+
 class NothingToSay(Exception):
     """Everything this call was queued for has been told or withdrawn."""
 
@@ -64,7 +69,9 @@ def build(tx: Tx, conversation_id: int) -> Outgoing:
         news = _news(tx, conversation_id)
         if call["purpose"] == "ask_elder":
             said |= _question(errand)
-        elif not news:
+        elif news:
+            said["rules"] = NEWS_RULE
+        else:
             raise NothingToSay
         said["brief"] = "\n".join(filter(None, [call_them(person), said["brief"], *news]))
         said["known_facts"] = known_facts(tx, person["id"])
@@ -144,10 +151,19 @@ def outcome_line(errand: ErrandFacts) -> str:
         return f"We do not know if this went through. Please check with {contact}."
     why = NOTHING_DONE[errand.outcome].format(contact=contact)
     if errand.outcome == "needs_family" and errand.contact_id is None:
-        why = "We do not know anybody near them who does this yet."
+        why = "Sorry, there is no shop or service near them for this yet."
     if errand.outcome == "refused" and errand.answer:
         why = f"{contact} could not do it as asked: {errand.answer}."
     return f"{why} Nothing was ordered, booked or sent."
+
+
+def asked_for(errand: ErrandFacts) -> str:
+    """What they want, without a shop name we could not match: it may only have been misheard."""
+    goal, values = errand.goal, request_values(errand)
+    if errand.contact_name and errand.contact_id is None:
+        name = re.escape(errand.contact_name)
+        goal = re.sub(rf"\s+(?:from|at|with|by)\s+(?:the\s+)?{name}(?!\w)", "", goal, flags=re.IGNORECASE)
+    return goal if values == errand.goal else f"{goal} ({values})"
 
 
 def request_values(errand: ErrandFacts) -> str:
@@ -252,7 +268,7 @@ def _news(tx: Tx, conversation_id: int) -> list[str]:
     ).fetchall():
         if topic["errand_id"]:
             errand = errand_view(tx, topic["errand_id"])
-            lines.append(f"News: {errand.goal}. {outcome_line(errand)}")
+            lines.append(f"News: {outcome_line(errand)} What they had asked for: {asked_for(errand)}.")
             lines += [
                 f"So this was not done: {row['text']}."
                 for row in tx.execute(
@@ -342,7 +358,7 @@ def _errand_lines(tx: Tx, person_id: int, now: datetime) -> list[str]:
     ).fetchall():
         errand = errand_view(tx, row["id"])
         status = outcome_line(errand) if errand.outcome else _progress(errand)
-        lines.append(f"As of {_date(row['closed_at'] or now, now)}, {errand.goal}: {status}")
+        lines.append(f"As of {_date(row['closed_at'] or now, now)}, {asked_for(errand)}: {status}")
     return lines
 
 

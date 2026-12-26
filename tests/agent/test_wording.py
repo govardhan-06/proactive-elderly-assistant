@@ -173,3 +173,33 @@ def test_known_facts_stay_short_and_whole(world):
     assert 1800 < len(facts) <= wording.KNOWN_FACTS_LENGTH
     assert all(line.endswith("x" * 60) for line in facts.splitlines())
     assert wording.known_facts(world.tx, world.make.person()) == ""
+
+
+@pytest.mark.parametrize(
+    "kind, goal, details, asked",
+    [
+        ("grocery", "Order things from Blue Gate", {"items": "2 kg rice"}, "Order things (2 kg rice)"),
+        (
+            "general",
+            "Book a visit with Blue Gate",
+            {"request": "a leaking tap"},
+            "Book a visit (a leaking tap)",
+        ),
+    ],
+)
+def test_when_nobody_is_near_the_news_says_so_first_and_not_a_name_that_may_be_misheard(
+    world, kind, goal, details, asked
+):
+    about = {"goal": goal, "details": details | {"contact_name": "Blue Gate"}}
+    world.errand(kind, contact=False, outcome="needs_family", **about)
+    told = said(world, world.call("tell_elder"))
+    assert told["brief"].startswith("News: Sorry, there is no shop or service near them for this yet.")
+    assert asked in told["brief"] and asked in told["known_facts"]
+    assert "Blue Gate" not in str(told)
+    assert "never ask for it again" in told["rules"]
+
+
+def test_the_news_names_a_place_we_know(world):
+    contact = world.make.contact(world.her, name="Blue Gate")
+    world.errand("grocery", contact_id=contact, outcome="unreachable", details={"items": "2 kg rice"})
+    assert "Blue Gate could not be reached" in said(world, world.call("tell_elder"))["brief"]
