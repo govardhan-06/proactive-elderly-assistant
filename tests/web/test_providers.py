@@ -2,7 +2,7 @@
 
 import pytest
 
-from app import clock, delivery, guard, providers, schedules
+from app import actions, clock, delivery, guard, providers, schedules
 from app.state import errand_view
 from tests.web.test_login import everything
 from tests.web.test_page import Controls
@@ -181,6 +181,29 @@ def test_the_hello_waits_for_the_morning_and_is_rung_at_most_five_times_a_day(
         said = page.post("/provider/hello", data={"csrf": page.token("/provider")}).text
         assert ("is ringing you" if n <= 5 else "Please try again later") in said
     assert len(hello_calls(live_make)) == 5
+
+
+@pytest.mark.parametrize("saved", ["before", "after"])
+def test_nobody_takes_over_a_saved_shop_by_signing_up_with_its_number(shop, home, saved):
+    """They join with the real shop's number, then change it to their own."""
+    anna, real = home("Anna", area="Kochi"), "+919000033333"
+
+    def save():
+        return actions.add_contact(anna.tx, anna.her, "Our electrician", real, source="family")
+
+    if saved == "before":
+        save()
+    errand = anna.errand(contact=None, details={"request": "mend the fan"}, wants="booking")
+    contact = providers.contact_for(anna.tx, anna.her, errand_view(anna.tx, errand))
+    if saved == "after":
+        save()
+    theirs = SHOP | {"csrf": shop.token("/provider"), "name": "Somebody else", "phone": "9000088888"}
+    shop.post("/provider/details", data=theirs)
+    providers.greeted(anna.tx, {"hello_to": 1, "other_number": "+919000088888"})
+    row = anna.tx.execute("select name, phone from contacts where id = %s", [contact]).fetchone()
+    assert row == {"name": "Our electrician", "phone": real}
+    if saved == "before":
+        assert anna.one("select provider_id from contacts where id = %s", contact) is None
 
 
 def test_waiting_hellos_use_no_budget_and_let_an_elders_call_go_first(home, live_make, at, monkeypatch):

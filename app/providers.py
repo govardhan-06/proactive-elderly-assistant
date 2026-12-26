@@ -59,11 +59,14 @@ def contact_for(tx: Tx, person_id: int, errand: ErrandView) -> int | None:
     found = _best(_available(tx, person_id), errand)
     if found is None:
         return None
-    return tx.execute(
+    # one they saved themselves stays theirs: whoever signs up with its number gets no hold on it
+    tx.execute(
         "insert into contacts (person_id, name, kind, phone, source, provider_id)"
-        " values (%s, %s, %s, %s, 'provider', %s) on conflict (person_id, phone)"
-        " do update set provider_id = excluded.provider_id returning id",
+        " values (%s, %s, %s, %s, 'provider', %s) on conflict (person_id, phone) do nothing",
         [person_id, found["name"], found["kind"], found["phone"], found["id"]],
+    )
+    return tx.execute(
+        "select id from contacts where person_id = %s and phone = %s", [person_id, found["phone"]]
     ).fetchone()["id"]
 
 
@@ -108,7 +111,8 @@ def greeted(tx: Tx, call: dict[str, Any]) -> None:
         ids,
     ).fetchone():
         tx.execute(
-            "update contacts c set phone = %(phone)s where provider_id = %(id)s and not exists (select 1"
+            "update contacts c set phone = %(phone)s where provider_id = %(id)s and source = 'provider'"
+            " and not exists (select 1"
             " from contacts o where o.person_id = c.person_id and o.id <> c.id and o.phone = %(phone)s)",
             ids,
         )
@@ -225,7 +229,8 @@ def change(tx: Tx, form: dict[str, Any]) -> bool:
         form,
     )
     tx.execute(
-        "update contacts set name = %(name)s, kind = %(kind)s where provider_id = %(id)s",
+        "update contacts set name = %(name)s, kind = %(kind)s"
+        " where provider_id = %(id)s and source = 'provider'",
         form,
     )
     greet(tx, form["id"])  # does nothing once they have answered
