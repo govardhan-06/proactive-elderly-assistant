@@ -159,8 +159,8 @@ def errand_card(v: Viewer, errand_id: int) -> dict[str, Any]:
     if e.offer_id:
         priced = e.offer_amount_paise is not None
         offer = {
-            "amount": rupees(e.offer_amount_paise) if priced else None,
-            "no_price": not priced and e.offer_kind != "message",
+            "amount": ("up to " * e.offer_is_limit + rupees(e.offer_amount_paise)) if priced else None,
+            "no_price": not priced and not e.offer_is_limit and e.offer_kind != "message",
             "what": e.offer_text,
             "who": e.contact_name,
             "when": e.offer_when,

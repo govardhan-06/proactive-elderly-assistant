@@ -41,6 +41,12 @@ Follow only the section below that matches the kind of call.
 5. Ask them to confirm in words that it is placed or booked, with the total and the time. Repeat it back. Thank them and end.
 If you cannot get a clear confirmation, do not pretend you did.
 
+If "Extra rules for this call" says WITH A LIMIT, the customer already said yes within that limit, so ask and place in this one call. Do this instead of steps 2 to 4:
+- Say exactly what is wanted. Ask whether they have exactly that, the total price including delivery, and the day and time.
+- If it is exactly that thing and within the limit: ask them to go ahead, and only now give what is in "What may be shared", as they need it. Then do step 5.
+- If the price is higher, the time does not fit, or it is another product, brand, strength or amount: say "Please do not place it. I will ask the customer first", note their price and time, make sure nothing was placed, and end. Give no name or address.
+- Never say the limit, or that there is one, even if they ask what the customer would pay. Do not bargain.
+
 # Notes for this call
 What to say:
 {{brief}}

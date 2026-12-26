@@ -11,7 +11,14 @@ from zoneinfo import ZoneInfo
 from app import clock, errand_types
 from app.contracts import ErrandType, Outgoing
 from app.db import Tx
-from app.state import TOLD_ALREADY, ErrandFacts, address_parts, errand_view, private_values
+from app.state import (
+    TOLD_ALREADY,
+    ErrandFacts,
+    address_parts,
+    errand_view,
+    limit_to_offer,
+    private_values,
+)
 
 KNOWN_FACTS_LENGTH = 2000
 DONE = {"order": "Ordered", "booking": "Booked", "cancellation": "Cancelled", "message": "Message given"}
@@ -96,6 +103,9 @@ def outcome_line(errand: ErrandFacts) -> str:
 
 
 def offer_line(errand: ErrandFacts) -> str:
+    if errand.offer_is_limit:
+        most = errand.offer_amount_paise and f"up to {_terms('', '', errand.offer_amount_paise, None)}"
+        return ", ".join(filter(None, [errand.offer_text, most, errand.offer_when]))
     return _terms(errand.offer_kind, errand.offer_text, errand.offer_amount_paise, errand.offer_when)
 
 
@@ -162,6 +172,25 @@ def _to_service(tx: Tx, call: dict, person: dict, errand: ErrandFacts) -> dict[s
     if agreed["kind"] == "message":
         brief = f"Give this message: {request}"
         find_out = "that they understood the message"
+    elif agreed["is_limit"]:
+        most = (
+            agreed["amount_paise"]
+            and f"the total with delivery is Rs {agreed['amount_paise'] // 100} or less"
+        )
+        within = " and ".join(
+            filter(None, [most, agreed["when_text"] and f"the time fits: {agreed['when_text']}"])
+        )
+        brief = (
+            f"The customer wants this {agreed['kind']}: {request}. Ask for the total price and time first."
+        )
+        find_out = (
+            "the total price with delivery; the day and time; a clear confirmation, or that none was made"
+        )
+        rules += (
+            f"\nWITH A LIMIT. Place it in this call only if it is exactly this{within and ', and ' + within}."
+            " Otherwise say please do not place it, note their price and time, and end."
+            " Never tell them this limit."
+        )
     else:
         terms = _terms(agreed["kind"], agreed["what"], agreed["amount_paise"], agreed["when_text"])
         brief = (
@@ -198,6 +227,7 @@ def _question(errand: ErrandFacts, person: dict) -> dict[str, str]:
         asks.append(f"Who should I ring{who}, and on which number? Read the number back digit by digit.")
     request = request_text(kind, errand.details) or errand.goal
     earlier = errand.details.get("earlier_result")
+    go_ahead = _go_ahead_question(errand, kind, contact, person)
     lines = [
         f"About: {errand.goal}.",
         errand.unprompted and "The assistant is raising this by itself: ask first if she wants it.",
@@ -205,12 +235,38 @@ def _question(errand: ErrandFacts, person: dict) -> dict[str, str]:
         *asks,
         earlier and f"They will also be told: {earlier}.",
         f"Then ask: shall I call {contact} and {'pass on' if errand.yes_first else 'ask about'} this:"
-        f" {request}?",
+        f" {request}?"
+        if not go_ahead
+        else f"What {contact} will hear: {request}. {go_ahead}",
     ]
     return said | {
         "brief": " ".join(filter(None, lines)),
         "must_find_out": "; ".join([*asks, "a clear yes or no"]),
     }
+
+
+def _go_ahead_question(errand: ErrandFacts, kind: ErrandType, contact: str, person: dict) -> str | None:
+    """One question instead of a second call: may it be placed at once, within a limit?"""
+    if errand.yes_first or not errand.contact_trusted or not {"order", "booking"} & set(kind.commits):
+        return None
+    share = " and ".join(
+        words
+        for field, words in (("person_name", "her name"), ("address", "her address"))
+        if field in kind.share_after_yes and person["name" if field == "person_name" else field]
+    )
+    told = f" {contact} will also be told {share}: say so before she answers." if share else ""
+    if "order" in kind.commits:
+        limit = errand.limit_to_offer
+        ask = "" if limit else "Ask how much is fine at most. "
+        amount = f"Rs {limit}" if limit else "that amount"
+        question = f"{ask}Then ask: if it is up to {amount} in all, shall I just order it?"
+    else:
+        question = (
+            "Ask which days and times suit her. Then ask: if they have one of those, shall I just book it?"
+        )
+    return (
+        f"{question}{told} If she would rather hear the price or time first, that is fine: ring them and ask."
+    )
 
 
 def _news(tx: Tx, conversation_id: int) -> list[str]:
@@ -279,9 +335,10 @@ def known_facts(tx: Tx, person_id: int) -> str:
         *(f"Contact: {c['name']}" for c in contacts),
     ]
     family = [n for n in [p["family_name"], *(p["family_name"] or "").split()] if n and len(n) > 1]
+    usual = _usual_orders(tx, p, now)
     secrets = [v for v in [*family, *address_parts(p), p["phone"], p["family_phone"]] if v]
     text = ""
-    for line in map(_without_prices, lines):
+    for line in [*map(_without_prices, lines), *usual]:
         if mentions(line, secrets) or phone_numbers(line):
             continue
         if len(text) + len(line) > KNOWN_FACTS_LENGTH:
@@ -343,6 +400,27 @@ def _memory_lines(tx: Tx, person: dict, now: datetime) -> list[str]:
         if about_family or (m["private"] or "").lower() not in ("", "no", "false"):
             continue
         lines.append(line + (f" (runs out about {m['due_on']:%d %b %Y})" if m["due_on"] else ""))
+    return lines
+
+
+def _usual_orders(tx: Tx, person: dict, now: datetime) -> list[str]:
+    """So that she is not asked for what we know, and can say yes to a limit while she asks."""
+    kinds, lines = errand_types.load().values(), []
+    fields = {f.name: f.name.replace("_", " ") for kind in kinds for f in kind.fields}
+    for m in tx.execute(
+        "select m.key, m.data, c.name as shop from memory m left join contacts c on c.id = m.contact_id"
+        " where m.person_id = %s and m.kind = 'supply' and m.active"
+        " and (m.expires_on is null or m.expires_on >= %s) order by m.noted_at desc, m.id desc",
+        [person["id"], now.date()],
+    ):
+        if (m["data"].get("private") or "").lower() not in ("", "no", "false"):
+            continue
+        known = [f"{words} {m['data'][name]}" for name, words in fields.items() if m["data"].get(name)]
+        limit = limit_to_offer(m["data"])
+        known += [f"from {m['shop']}"] if m["shop"] else []
+        known += [f"limit to suggest: Rs {limit} in all"] if limit else []
+        if known:
+            lines.append(f"Usual order of {m['key']}: {', '.join(known)}")
     return lines
 
 
