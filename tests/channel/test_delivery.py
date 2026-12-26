@@ -333,7 +333,7 @@ def test_a_worker_killed_while_a_lost_call_is_handled(
     assert get(live_make, commit)["state"] == "lost"
     [row] = inbox(live_make)
     assert row["processed_at"] is None
-    at(morning + timedelta(minutes=20))
+    at(morning + timedelta(minutes=40))
     delivery.process_inbox(row["id"])  # the scan
     assert [conversation_id for conversation_id, _ in facts.results] == [commit]
 
