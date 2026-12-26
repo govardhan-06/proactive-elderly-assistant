@@ -7,8 +7,9 @@ import pytest
 from psycopg.types.json import Jsonb
 from pydantic import SecretStr
 
-from app import clock
+from app import actions, clock
 from app.config import settings
+from app.db import FOREVER
 from tests.web.test_login import PAGES, everything, planted
 
 NASTY = '<script>alert("x")</script><img src=x onerror=alert(1)>'
@@ -102,6 +103,24 @@ def test_a_change_asked_here_is_never_called_done(her, page):
     her.make.item(her.her, "change", status="handled", data=change)
     text = page.get("/").text
     assert "Looked at. See the errand." in text and "Done." not in text
+
+
+def test_the_page_through_a_stop_and_a_start_of_all_calls(her, page):
+    her.errand()
+    actions.stop_everything(her.tx)
+    actions.defer(her.tx, her.her, FOREVER)
+    assert "All calls are stopped" in page.get("/").text
+    assert all(page.get(path).status_code == 200 for path in PAGES)
+    actions.start_everything(her.tx)
+    assert "All calls are stopped" not in page.get("/").text
+
+
+def test_a_cancel_that_came_too_late_shows_what_the_agent_stored(her, page):
+    late = "This may already have been placed, so it could not be stopped. Please check with them."
+    change = {"type": "change", "text": "Cancel the milk", "change": {"action": "cancel"}}
+    her.make.item(her.her, "change", status="handled", data=change | {"answer": {"text": late}})
+    text = page.get("/").text
+    assert late in text and "Looked at" not in text
 
 
 def test_the_operator_reads_what_an_unmatched_caller_said(her, page):
