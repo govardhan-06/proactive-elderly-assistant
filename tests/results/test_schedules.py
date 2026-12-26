@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from app import actions, clock, guard, results, schedules
-from app.contracts import ConversationResult
+from app.contracts import ConversationResult, Verdict
 from app.db import FOREVER
 from tests.results.conftest import reading
 
@@ -125,6 +125,21 @@ def test_her_own_early_reminder_rings_early_and_the_familys_waits(day):
     day.answers = ["heard", "heard"]
     day.go("2027-01-11 09:00")
     assert day.times() == ["11 06:00", "11 08:00"]
+
+
+def test_one_reminder_that_may_ring_now_is_enough(day, monkeypatch):
+    first, second = remind(day, "2027-01-10 11:01", created_by="agent"), remind(day, "2027-01-10 11:01")
+    asked = guard.may_contact
+
+    def only_hers(tx, person, number, purpose, errand=None, reminder_id=None, **more):
+        if reminder_id == first:
+            return Verdict(status="not_now", until=clock.now() + timedelta(hours=9))
+        return asked(tx, person, number, purpose, errand, reminder_id, **more)
+
+    monkeypatch.setattr(schedules.guard, "may_contact", only_hers)
+    day.answering = False
+    day.go("2027-01-10 11:02")
+    assert day.desk.count("topics") == 2 and second
 
 
 def test_reminders_due_together_share_the_call_already_waiting(day):
@@ -281,17 +296,48 @@ def stranger_rings(day, number="+919111111111", live=False, **said):
 
 
 @pytest.mark.parametrize("live", [False, True])
-@pytest.mark.parametrize("said", [{"emergency": True}, {"fraud": "yes"}])
-def test_a_stranger_can_make_family_ring_once_a_day(day, said, live):
+@pytest.mark.parametrize("said, rings", [({"emergency": True}, 3), ({"fraud": "yes"}, 1)])
+def test_one_strangers_number_can_ring_family_only_so_often_a_day(day, said, rings, live):
     for _ in range(4):
         stranger_rings(day, live=live, **said)
         day.go(clock.now() + timedelta(minutes=20))
-    assert len(day.times("tell_family")) == 1
+    assert len(day.times("tell_family")) == rings
     assert len(day.desk.events("emergency", "fraud")) == 4  # all on the page
-    day.go("2027-01-11 12:30", timedelta(minutes=10))
+    day.go("2027-01-11 12:40", timedelta(minutes=10))
     stranger_rings(day, live=live, **said)
     day.go(clock.now() + timedelta(minutes=20))
+    assert len(day.times("tell_family")) == 2 * rings
+
+
+def test_a_strangers_emergency_that_was_heard_is_enough_for_that_day(day):
+    day.answers = ["no_answer", "heard"]
+    for _ in range(2):
+        stranger_rings(day, emergency=True)
+        day.go(clock.now() + timedelta(minutes=20))
     assert len(day.times("tell_family")) == 2
+
+
+def test_a_nuisance_caller_does_not_use_up_a_neighbours_emergency(day):
+    day.answers = ["heard", "heard"]
+    stranger_rings(day, emergency=True)
+    day.go("2027-01-10 11:10")
+    stranger_rings(day, number="+919111111112", emergency=True)
+    day.go("2027-01-10 11:20")
+    assert len(day.times("tell_family")) == 2
+
+
+def test_unknown_numbers_together_stop_after_five_heard_but_never_hers_or_a_contacts(day):
+    day.answers = ["heard"] * 9
+    for n in range(7):
+        stranger_rings(day, number=f"+9191111111{n:02}", emergency=True)
+        day.go(clock.now() + timedelta(minutes=5))
+    assert len(day.times("tell_family")) == 5
+    shop = day.desk.one("select phone from contacts")["phone"]
+    stranger_rings(day, number=shop, emergency=True)
+    day.go(clock.now() + timedelta(minutes=5))
+    day.desk.finish(day.desk.call("inbound"), reading(emergency=True))
+    day.go(clock.now() + timedelta(minutes=5))
+    assert len(day.times("tell_family")) == 7
 
 
 def test_alerts_of_one_kind_share_one_call(day):
@@ -305,14 +351,14 @@ def test_alerts_of_one_kind_share_one_call(day):
 def test_strangers_never_hold_up_her_own_emergency(day):
     stranger_rings(day, emergency=True)
     stranger_rings(day, fraud="yes", number="+919111111112")
-    day.go("2027-01-10 11:10")  # both have had their one ring
-    assert len(day.times("tell_family")) == 2
+    day.go("2027-01-10 11:30")  # both have had their rings
+    assert len(day.times("tell_family")) == 4
     day.desk.finish(day.desk.call("inbound"), reading(emergency=True))
     day.go("2027-01-10 12:00")
-    assert len(day.times("tell_family")) == 5
+    assert len(day.times("tell_family")) == 7
     day.desk.finish(day.desk.call("inbound"), reading(emergency=True))  # and again, later
     day.go("2027-01-10 13:00")
-    assert len(day.times("tell_family")) == 8
+    assert len(day.times("tell_family")) == 10
 
 
 def test_her_own_emergency_goes_first_even_when_a_strangers_call_is_queued(day):
@@ -328,7 +374,7 @@ def test_her_own_emergency_goes_first_even_when_a_strangers_call_is_queued(day):
     assert [(r["state"], r["event_id"]) for r in rows] == [("cancelled", first["id"]), ("queued", hers["id"])]
     day.answering = True
     day.go("2027-01-10 12:00")
-    assert len(day.times("tell_family")) == 4  # three for her, then the stranger's one
+    assert len(day.times("tell_family")) == 6  # three for her, then the stranger's
 
 
 @pytest.mark.parametrize("kind, level", [("leak", "red"), ("stopped_unsure", "amber")])
