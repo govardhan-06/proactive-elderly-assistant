@@ -192,4 +192,4 @@ def test_a_new_errand_type_reaches_the_guide_from_its_file(tmp_path, monkeypatch
     )
     monkeypatch.setattr(errand_types, "FOLDER", tmp_path)
     guide = known_callers.errand_guide()
-    assert guide == "She needs a ride.\nAsk her: Where to?\nRules: Never pay in advance."
+    assert guide == "She needs a ride.\nAsk: Where to?\nRules: Never pay in advance."

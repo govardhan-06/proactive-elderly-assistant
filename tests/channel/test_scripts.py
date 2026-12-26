@@ -98,10 +98,11 @@ ADD = ["--name", "A", "--phone", "90000 00001", "--language", "Malayalam", "--fa
 def test_a_person_is_added_with_a_family_login(live_make, fake_channel, monkeypatch, capsys):
     monkeypatch.setattr(getpass, "getpass", lambda _: "a long password")
     script = load("add_person")
-    assert script.main([*ADD, "--family-login", "fam"]) == 0
+    assert script.main([*ADD, "--family-login", "fam", "--called", "Achan"]) == 0
     with db.transaction() as tx:
         row = tx.execute("select * from people").fetchone()
     assert (row["phone"], row["family_phone"], row["language"]) == (NUMBER, "+919000000002", "Malayalam")
+    assert row["called"] == "Achan"
     scheme, salt, key = row["family_password_hash"].split("$")
     expected = hashlib.scrypt(b"a long password", salt=bytes.fromhex(salt), n=16384, r=8, p=1)
     assert (scheme, key) == ("scrypt", expected.hex())

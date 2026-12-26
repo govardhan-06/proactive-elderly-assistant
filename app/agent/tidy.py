@@ -60,7 +60,8 @@ def leave_to_family(tx: Tx, state: State, thing: str) -> None:
         errand = state.errand(id_)
         if errand.outcome is None:
             return outcomes.save(tx, state.person_id, errand, "needs_family")
-        text = f"We could not tell her about: {errand.goal}. Result: {errand.outcome.replace('_', ' ')}"
+        result = errand.outcome.replace("_", " ")
+        text = f"We could not tell {state.person_name} about: {errand.goal}. Result: {result}"
         actions.record_event(tx, state.person_id, "not_told", text, level="amber", errand_id=id_)
         return outcomes.close(tx, id_)
     if thing.startswith("reminder"):
@@ -72,7 +73,9 @@ def leave_to_family(tx: Tx, state: State, thing: str) -> None:
         )
         item = row.fetchone()
         close_item(tx, id_, "handled" if item["told"] else "dropped")
-        what = "We could not tell her the answer to" if item["told"] else "We could not do this"
+        what = (
+            f"We could not tell {state.person_name} the answer to" if item["told"] else "We could not do this"
+        )
         text = f"{what}: {item['text'] or 'something that was not understood'}"
     actions.record_event(tx, state.person_id, "needs_family", text, level="amber")
 
@@ -199,7 +202,9 @@ def _apply_change(tx: Tx, state: State, item_id: int) -> None:
     text = state.item(item_id).text
     actions.record_event(tx, state.person_id, change.action, f"{result or 'Done.'} Asked: {text}")
     if unproven:
-        text = f"A call from her number asked for this, and we cannot be sure it was her: {text}"
+        text = (
+            f"A call from {state.person_name}'s number asked for this. We cannot be sure who it was: {text}"
+        )
         actions.record_event(tx, state.person_id, "unconfirmed_change", text, level="amber")
     if result:
         _show_result(tx, item_id, result)

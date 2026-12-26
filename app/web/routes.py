@@ -211,7 +211,7 @@ def _contact_problem(tx: db.Tx, person_id: int, name: str, phone: str, kind: str
         return f"That phone number cannot be used: {error}."
     her = tx.execute("select phone, family_phone from people where id = %s", [person_id]).fetchone()
     if number in her.values():
-        return "That is her own number or the family phone. A contact needs a different one."
+        return "That is the person's own number or the family phone. A contact needs a different one."
     return ""
 
 

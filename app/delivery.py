@@ -86,7 +86,7 @@ def _claim(conversation_id: int) -> dict | None:
             return None
         if call["purpose"] == "commit":
             if _yes_is_too_old(tx, call):
-                _cancel(tx, call, "her yes is too old")
+                _cancel(tx, call, "the yes is too old")
                 _wake(tx, call, "cancelled")
                 return None
             if _her_call_is_waiting(tx, call["person_id"]):
@@ -424,7 +424,7 @@ def _try_later(row: dict, error: str) -> None:
             "select id, person_id, errand_id from conversations where id = %s", [saved["conversation_id"]]
         ).fetchone() or {"id": None, "person_id": None}
         if row["attempts"] == TRIES_BEFORE_ALERT:
-            text = "We could not work out what was said on a call. Please check with her."
+            text = "We could not work out what was said on a call. Please check with them."
             actions.record_event(
                 tx, call["person_id"], "call_unread", text, level="amber", conversation_id=call["id"]
             )

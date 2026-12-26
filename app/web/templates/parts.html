@@ -9,7 +9,7 @@
 {% if items %}<ul class="items">
 {% for item in items %}
 <li>{% if item.text %}<span>{{ item.text | hide_numbers }}</span>{% endif %} <b>{{ item.became | hide_numbers }}</b>
-{% if item.type == "tell_family" and item.unverified %}<em>This came from a call using her number. Please ring her before acting on it.</em>{% endif %}</li>
+{% if item.type == "tell_family" and item.unverified %}<em>This came from a call using {{ item.person }}’s number. Please ring them before acting on it.</em>{% endif %}</li>
 {% endfor %}
 </ul>{% endif %}
 {% endmacro %}

@@ -87,7 +87,7 @@ def _fire(person_id: int, reminder_id: int) -> None:
             return
         fired, following = _last_and_next(reminder, now)
         if reminder["pending_since"] or fired != reminder["next_at"]:
-            _missed(tx, reminder, "A reminder came round again before she heard the last one.")
+            _missed(tx, reminder, "A reminder came round again before the last one was heard.")
         tx.execute(
             "update reminders set pending_since = %s, tries = 0, next_at = %s where id = %s",
             [fired, following, reminder_id],
@@ -193,7 +193,7 @@ def _missed(tx: Tx, reminder: dict, text: str) -> None:
 
 
 def _give_up(tx: Tx, reminder: dict) -> None:
-    _missed(tx, reminder, "We could not reach her with a reminder. Please tell her.")
+    _missed(tx, reminder, "A reminder could not be given: nobody answered. Please pass it on.")
     tx.execute(
         "update reminders set pending_since = null, tries = 0, active = next_at is not null where id = %s",
         [reminder["id"]],

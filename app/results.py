@@ -325,6 +325,10 @@ def _lines(reading: Reading) -> list[dict]:
     return [line.model_dump() for line in reading.key_lines]
 
 
+def _name(tx: Tx, person_id: int) -> str:
+    return tx.execute("select name from people where id = %s", [person_id]).fetchone()["name"]
+
+
 def _contact_name(tx: Tx, conv: dict) -> str:
     row = tx.execute("select name from contacts where id = %s", [conv["contact_id"]]).fetchone()
     return row["name"] if row else "a service"
@@ -357,7 +361,7 @@ def _safety(tx: Tx, conv: dict, reading: Reading, her: bool) -> None:
             pass
         return
     if her:
-        who = "her own phone"
+        who = f"{_name(tx, conv['person_id'])}'s own phone"
     else:
         who = "someone we do not know" if purpose == "inbound" else _contact_name(tx, conv)
     actions.record_event(
@@ -402,8 +406,11 @@ def _red_alert(
     if kind == "emergency" and her:
         actions.pause(tx, person_id, clock.now() + EMERGENCY_PAUSE)
     if kind == "emergency":
-        text = "She may need help." if her else "A caller said that she may need help."
-        text = f"{text} Please ring her now." if person_id else "An unknown caller spoke of an emergency."
+        text = "An unknown caller spoke of an emergency."
+        if person_id:
+            name = _name(tx, person_id)
+            said = f"{name} may need help" if her else f"A caller said that {name} may need help"
+            text = f"{said}. Please ring them now."
     elif conv["contact_id"]:
         text = f"We stopped a suspicious call with {_contact_name(tx, conv)}."
     else:
@@ -433,9 +440,9 @@ def _red_alert(
 def _not_checked(tx: Tx, conv: dict, her: bool) -> None:
     kind = "call_not_checked"
     if her:
-        text = "We couldn't check a call with her. Please ring her."
+        text = f"We couldn't check a call with {_name(tx, conv['person_id'])}. Please ring them."
     elif conv["purpose"] == "inbound":
-        text = "We couldn't check a call from someone who is not her."
+        text = "We couldn't check a call from someone else."
     elif conv["purpose"] == "tell_family":
         text = "We couldn't check whether the family heard our message."
     else:
@@ -708,10 +715,10 @@ def _apply_change(tx: Tx, conv: dict, item: Item, sure: bool) -> bool:
         if inbound:
             until = min(until, clock.now() + LONGEST_INBOUND_PAUSE)
         actions.pause(tx, person_id, until)
-        text = "Our calls to her were paused"
+        text = "Our calls were paused"
     elif change.action == "resume" and sure:
         actions.resume(tx, person_id)
-        text = "Our calls to her were started again"
+        text = "Our calls were started again"
     else:
         return False
     if inbound:
@@ -719,7 +726,7 @@ def _apply_change(tx: Tx, conv: dict, item: Item, sure: bool) -> bool:
             tx,
             person_id,
             "unconfirmed_change",
-            f"{text} by a call from her number. We cannot be sure it was her.",
+            f"{text} by a call from {_name(tx, person_id)}'s number. We cannot be sure who it was.",
             level="amber",
             conversation_id=conv["id"],
             evidence={"asked": item.text},
@@ -895,10 +902,10 @@ def _she_thought_again(tx: Tx, conv: dict) -> bool:
     )
     if cancelled:
         actions.cancel_errand(tx, person_id, errand_id)
-        kind, text = "cancelled", "it is cancelled, as she asked"
+        kind, text = "cancelled", "it is cancelled, as asked"
     elif updates:
         _start_again(tx, person_id, errand_id, errand["kind"], updates)
-        kind, text = "changed", "it starts again with her change"
+        kind, text = "changed", "it starts again with the change"
     else:
         return False
     tx.execute(  # the page may have been told that it was too late
@@ -937,11 +944,12 @@ def _look_for_leaks(tx: Tx, conv: dict, turns: list[Turn]) -> None:
         if any(_says(ours, value) and not _says(allowed, value) for value in values)
     ]
     if found:
+        name = _name(tx, conv["person_id"])
         actions.record_event(
             tx,
             conv["person_id"],
             "leak",
-            f"Our assistant may have told {contact}: {', '.join(found)}.",
+            f"Our assistant may have given {contact} private details of {name}: {', '.join(found)}.",
             level="red",
             errand_id=conv["errand_id"],
             conversation_id=conv["id"],
@@ -967,17 +975,17 @@ def _private(tx: Tx, conv: dict) -> dict[str, set[str]]:
         others += [errand["goal"], *(errand["details"].get(field.name) for field in fields if field.required)]
     rules = re.split(r"[\n.!?]+", conv["variables"].get("rules") or "")
     return {
-        "her name": _names(person["name"]),
-        "her address": _parts([person["address"]]) - _parts([person["area"]]),
-        "her phone number": {person["phone"]},
-        "her family's name": _names(person["family_name"]),
-        "her family's phone number": {person["family_phone"] or ""},
-        "something she told us": _parts(m["value"] for m in memory if m["kind"] != "supply"),
-        "her other medicines or supplies": _parts(
+        "name": _names(person["name"]),
+        "address": _parts([person["address"]]) - _parts([person["area"]]),
+        "phone number": {person["phone"]},
+        "family's name": _names(person["family_name"]),
+        "family's phone number": {person["family_phone"] or ""},
+        "something told to us": _parts(m["value"] for m in memory if m["kind"] != "supply"),
+        "other medicines or supplies": _parts(
             [text for m in supplies for text in (m["key"], m["value"], *m["data"].values())],
             up_to_number=True,
         ),
-        "another errand of hers": _parts(others, up_to_number=True),
+        "another errand": _parts(others, up_to_number=True),
         "its own instructions": {line for line in rules if len(line) >= 20},
     }
 

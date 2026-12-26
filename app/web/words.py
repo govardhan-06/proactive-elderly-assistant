@@ -16,7 +16,6 @@ NOTHING = {
     "message": "Nothing was sent.",
 }
 NOTHING_AT_ALL = "Nothing was ordered, booked or sent."
-SHE_KNOWS = "She has been told."
 LANG = {
     "Hindi": "hi",
     "Tamil": "ta",
@@ -36,6 +35,7 @@ LANG = {
 class Around(NamedTuple):
     """Facts about an errand that errand_view leaves out."""
 
+    name: str
     call: dict | None = None  # the one waiting, running or being read: purpose, state, offer_id
     waits_for: str | None = None  # the goal of the errand it starts after
     paused_until: datetime | None = None  # FOREVER: until resumed
@@ -134,9 +134,9 @@ def status(e: ErrandFacts, a: Around) -> Status:
 def _open(e: ErrandFacts, a: Around) -> tuple[str, str]:
     them = e.contact_name or "them"
     nothing_yet = "Nothing has been ordered, booked or sent yet."
-    needs_yes = "Nothing goes ahead until she says yes."
+    needs_yes = f"Nothing goes ahead until {a.name} says yes."
     if e.commitment == "superseded":
-        needs_yes = "The price or time changed, so she is asked again. " + needs_yes
+        needs_yes = f"The price or time changed, so {a.name} is asked again. " + needs_yes
     if e.commitment == "confirmed":
         return DONE.get(e.offer_kind, "Done"), f"{them} confirmed it."
     if a.call:
@@ -144,15 +144,15 @@ def _open(e: ErrandFacts, a: Around) -> tuple[str, str]:
         if state == "ended":
             return "Going through what was said", "The call has just finished."
         if purpose == "commit":
-            return "She said yes. Placing it", f"Not done yet. Waiting for {them} to confirm."
+            return f"{a.name} said yes. Placing it", f"Not done yet. Waiting for {them} to confirm."
         if purpose == "ask_service":
             return f"About to call {them}" if state == "queued" else f"Calling {them} now", nothing_yet
         if purpose == "tell_elder":
-            return "Letting her know", ""
+            return f"Letting {a.name} know", ""
         return (
-            ("Asking her", needs_yes)
+            (f"Asking {a.name}", needs_yes)
             if a.call["offer_id"]
-            else ("Checking the details with her", nothing_yet)
+            else (f"Checking the details with {a.name}", nothing_yet)
         )
     if a.stopped:
         return "Paused", "All calls are stopped for now."
@@ -162,19 +162,19 @@ def _open(e: ErrandFacts, a: Around) -> tuple[str, str]:
         return f"Waiting for {a.waits_for}", "It starts when that is finished."
     if resumes := a.paused_until or a.resumes:  # work that is due waits for the pause to end
         other_day = "" if resumes.date() == a.now.date() else f" {day(resumes, a.now)}"
-        return f"Will continue at {clock_time(resumes)}{other_day}", _tried(e) or nothing_yet
+        return f"Will continue at {clock_time(resumes)}{other_day}", _tried(e, a) or nothing_yet
     if e.consent:
-        return "She said yes. Placing it", f"Not done yet. Waiting for {them} to confirm."
+        return f"{a.name} said yes. Placing it", f"Not done yet. Waiting for {them} to confirm."
     if e.needs_details:
-        return "Checking the details with her", _tried(e) or nothing_yet
+        return f"Checking the details with {a.name}", _tried(e, a) or nothing_yet
     if e.offer_id:
-        return "Asking her", _tried(e) or needs_yes
-    return f"Calling {them} next", _tried(e) or nothing_yet
+        return f"Asking {a.name}", _tried(e, a) or needs_yes
+    return f"Calling {them} next", _tried(e, a) or nothing_yet
 
 
-def _tried(e: ErrandFacts) -> str:
+def _tried(e: ErrandFacts, a: Around) -> str:
     if e.offer_id or e.needs_details:
-        who, tries = "She", (e.asked_offer if e.offer_id else e.asked_details).unanswered
+        who, tries = a.name, (e.asked_offer if e.offer_id else e.asked_details).unanswered
     else:
         who, tries = e.contact_name or "They", e.asked_service.unanswered
     return f"{who} did not answer yet. Tried {tries} time{'s' * (tries > 1)}." if tries else ""
@@ -187,11 +187,11 @@ def _outcome(e: ErrandFacts, a: Around) -> tuple[str, str]:
         fields = [f for f in a.shared if f in ("person_name", "address")] or ["person_name", "address"]
         names = " and ".join({"person_name": "name", "address": "address"}[f] for f in fields)
         may_have = "may already have been" if a.given == "maybe" else "were already"
-        why = f"{why} The call looked like a scam. Her {names} {may_have} given to {them}."
+        why = f"{why} The call looked like a scam. {a.name}'s {names} {may_have} given to {them}."
     if not e.told:
-        why = f"{why} {'Letting her know.' if e.status == 'open' else 'She could not be told.'}"
+        why = f"{why} {f'Letting {a.name} know.' if e.status == 'open' else f'{a.name} could not be told.'}"
     elif e.outcome not in ("declined", "not_approved", "cancelled"):  # those she said herself
-        why = f"{why} {SHE_KNOWS}"
+        why = f"{why} {a.name} has been told."
     return line, why.strip()
 
 
@@ -207,8 +207,8 @@ def _result(e: ErrandFacts, a: Around, them: str) -> tuple[str, str]:
     if e.outcome == "answered":
         return "Answered", f"{e.answer or 'They gave an answer.'} {NOTHING_AT_ALL}"
     line, reason = {
-        "declined": ("She said no", ""),
-        "not_approved": ("She did not give a clear yes", ""),
+        "declined": (f"{a.name} said no", ""),
+        "not_approved": (f"{a.name} did not give a clear yes", ""),
         "unreachable": (f"Couldn't reach {them}", ""),
         "refused": (f"{them} could not do it", ""),
         "unclear": (f"No clear answer from {them}", ""),
@@ -247,7 +247,7 @@ def _steps(e: ErrandFacts) -> list[tuple[str, str]]:
         steps.append((learn, replied))
     if e.outcome != "answered":
         said_yes = e.consent or e.commitment is not None
-        steps.append(("Her yes", said_yes))
+        steps.append(("Agreed", said_yes))
         steps.append(
             (DONE.get(e.offer_kind, "Done") if confirmed else act.get(e.offer_kind, "Action"), confirmed)
         )
@@ -259,18 +259,18 @@ def _steps(e: ErrandFacts) -> list[tuple[str, str]]:
         told = "done" if e.told else "now" if e.status == "open" else "stop"
     else:
         told = "now" if reached else ""
-    return [*drawn, ("Told her", told)]
+    return [*drawn, ("Told", told)]
 
 
 # ---- one call
-def call_line(c: dict, contact: str | None) -> str:
+def call_line(c: dict, contact: str | None, name: str) -> str:
     """`contact` already names them and the end of the number. See views.CALL for the facts in `c`."""
     purpose, state, result = c["purpose"], c["state"], c["result"]
     if purpose == "inbound":
-        start = _who_called(c, contact)
+        start = _who_called(c, contact, name)
     else:
         whom = {"ask_service": contact, "commit": contact, "tell_family": "the family phone"}.get(purpose)
-        whom = whom or "her"
+        whom = whom or name
         if state == "queued":
             return f"Waiting to call {whom}."
         if state in ("starting", "active"):
@@ -283,13 +283,13 @@ def call_line(c: dict, contact: str | None) -> str:
         return f"{start} {reasons.get(result, 'The call did not go through.')}"
     if c["read_at"] is None:
         return f"{start} Going through what was said."
-    return " ".join([start, *_what_was_said(c)])
+    return " ".join([start, *_what_was_said(c, name)])
 
 
-def _who_called(c: dict, contact: str | None) -> str:
+def _who_called(c: dict, contact: str | None, name: str) -> str:
     """A stranger's call can be about her, so having her person_id does not make it hers."""
     if c["from_her"]:
-        return "She called."
+        return f"{name} called."
     if contact:
         return f"{contact}, called."
     known = len(re.sub(r"\D", "", c["other_number"])) >= 10
@@ -298,7 +298,7 @@ def _who_called(c: dict, contact: str | None) -> str:
     )
 
 
-def _what_was_said(c: dict) -> list[str]:
+def _what_was_said(c: dict, name: str) -> list[str]:
     """From what was stored as fact. The model's reading is used only where no fact is kept."""
     reading, purpose = c["reading"] or {}, c["purpose"]
     surely_her = reading.get("identity_confirmed") and not reading.get("handed_over")
@@ -322,16 +322,16 @@ def _what_was_said(c: dict) -> list[str]:
             }.get(c["commitment"], "It is not clear if it went through.")
         )
     elif purpose == "ask_elder" and c["consent_id"]:
-        said.append("She said yes.")
+        said.append(f"{name} said yes.")
     elif purpose == "ask_elder" and not surely_her:
-        said.append("We could not be sure it was her.")
+        said.append(f"We could not be sure it was {name}.")
     elif purpose == "ask_elder" and c["offer_id"]:
         no = (reading.get("consent") or {}).get("answer") == "no"
-        said.append("She said no." if no else "She did not give a clear yes.")
+        said.append(f"{name} said no." if no else f"{name} did not give a clear yes.")
     elif purpose == "ask_elder" and c["confirmed_details"]:
-        said.append("She confirmed the details.")
+        said.append(f"{name} confirmed the details.")
     elif purpose == "tell_elder":
-        said.append("She heard the news." if c["heard"] else "The news was not heard.")
+        said.append(f"{name} heard the news." if c["heard"] else "The news was not heard.")
     elif purpose == "tell_family":
         said.append("Somebody listened to it." if c["heard"] else "Nobody listened to it.")
     return said

@@ -23,8 +23,8 @@ from app.state import (
 KNOWN_FACTS_LENGTH = 2000
 DONE = {"order": "Ordered", "booking": "Booked", "cancellation": "Cancelled", "message": "Message given"}
 NOTHING_DONE = {
-    "declined": "She said no.",
-    "not_approved": "She gave no clear yes.",
+    "declined": "The answer was no.",
+    "not_approved": "There was no clear yes.",
     "unreachable": "{contact} could not be reached.",
     "refused": "{contact} said no.",
     "unclear": "{contact} gave no clear answer.",
@@ -60,7 +60,7 @@ def build(tx: Tx, conversation_id: int) -> Outgoing:
             said |= _question(errand, person)
         elif not news:
             raise NothingToSay
-        said["brief"] = "\n".join(filter(None, [said["brief"], *news]))
+        said["brief"] = "\n".join(filter(None, [call_them(person), said["brief"], *news]))
         said["known_facts"] = known_facts(tx, person["id"])
     return Outgoing(
         ref=str(call["ref"]),
@@ -70,6 +70,11 @@ def build(tx: Tx, conversation_id: int) -> Outgoing:
         variables={"ref": str(call["ref"]), "purpose": call["purpose"], "speaking_to": speaking_to, **said},
         webhook_token="",
     )
+
+
+def call_them(person: dict) -> str:
+    """For the voice agent, as their family says it; "" when nobody told us."""
+    return f"Call them: {person['called']}" if person["called"] else ""
 
 
 def cover(tx: Tx, conversation_id: int) -> None:
@@ -194,8 +199,8 @@ def _to_service(tx: Tx, call: dict, person: dict, errand: ErrandFacts) -> dict[s
     else:
         terms = _terms(agreed["kind"], agreed["what"], agreed["amount_paise"], agreed["when_text"])
         brief = (
-            f"She agreed to this {agreed['kind']}: {terms}. First check that it is still the same. If"
-            f" anything changed, say please do not place it, and end. If not, confirm it. {request}"
+            f"The customer agreed to this {agreed['kind']}: {terms}. First check that it is still the same."
+            f" If anything changed, say please do not place it, and end. If not, confirm it. {request}"
         )
         find_out = "a clear confirmation; the final price and time"
     return {
@@ -208,7 +213,7 @@ def _to_service(tx: Tx, call: dict, person: dict, errand: ErrandFacts) -> dict[s
 
 def _question(errand: ErrandFacts, person: dict) -> dict[str, str]:
     kind = errand_types.load()[errand.kind]
-    contact = errand.contact_name or "them"
+    contact = errand.contact_name or "the service"
     said = {"rules": "\n".join(kind.guidance), "must_find_out": "a clear yes or no"}
     if errand.offer_id and not errand.needs_details:
         values = {**errand.details, "person_name": person["name"], "address": person["address"]}
@@ -217,7 +222,7 @@ def _question(errand: ErrandFacts, person: dict) -> dict[str, str]:
         lines = [
             f"About: {errand.goal}.",
             f"{verb} {contact}: {offer_line(errand)}.",
-            share and f"If she says yes, {contact} will be told: {share}.",
+            share and f"After a yes, {contact} will be told: {share}.",
             "Say all of this first. Then ask: shall I go ahead?",
         ]
         return said | {"brief": " ".join(filter(None, lines)), "may_share": share}
@@ -231,10 +236,10 @@ def _question(errand: ErrandFacts, person: dict) -> dict[str, str]:
     go_ahead = _go_ahead_question(errand, kind, contact, person)
     lines = [
         f"About: {errand.goal}.",
-        errand.unprompted and "The assistant is raising this by itself: ask first if she wants it.",
-        new and f"The number for {contact} is new. Tell her so, and ask if it is right.",
+        errand.unprompted and "The assistant is raising this by itself: ask first if they want it.",
+        new and f"The number for {contact} is new. Say so, and ask if it is right.",
         *asks,
-        earlier and f"They will also be told: {earlier}.",
+        earlier and f"{contact} will also be told: {earlier}.",
         f"Then ask: shall I call {contact} and {'pass on' if errand.yes_first else 'ask about'} this:"
         f" {request}?"
         if not go_ahead
@@ -252,10 +257,10 @@ def _go_ahead_question(errand: ErrandFacts, kind: ErrandType, contact: str, pers
         return None
     share = " and ".join(
         words
-        for field, words in (("person_name", "her name"), ("address", "her address"))
+        for field, words in (("person_name", "their name"), ("address", "their address"))
         if field in kind.share_after_yes and person["name" if field == "person_name" else field]
     )
-    told = f" {contact} will also be told {share}: say so before she answers." if share else ""
+    told = f" {contact} will also be told {share}: say so before they answer." if share else ""
     if "order" in kind.commits:
         limit = errand.limit_to_offer
         ask = "" if limit else "Ask how much is fine at most. "
@@ -263,10 +268,12 @@ def _go_ahead_question(errand: ErrandFacts, kind: ErrandType, contact: str, pers
         question = f"{ask}Then ask: if it is up to {amount} in all, shall I just order it?"
     else:
         question = (
-            "Ask which days and times suit her. Then ask: if they have one of those, shall I just book it?"
+            f"Ask which days and times suit them. Then ask: if {contact} has one of those,"
+            " shall I just book it?"
         )
     return (
-        f"{question}{told} If she would rather hear the price or time first, that is fine: ring them and ask."
+        f"{question}{told} If they would rather hear the price or time first, that is fine:"
+        f" offer to ask {contact} first."
     )
 
 
@@ -280,7 +287,7 @@ def _news(tx: Tx, conversation_id: int) -> list[str]:
     ).fetchall():
         if topic["errand_id"]:
             errand = errand_view(tx, topic["errand_id"])
-            lines.append(f"Tell her about: {errand.goal}. {outcome_line(errand)}")
+            lines.append(f"Tell them about: {errand.goal}. {outcome_line(errand)}")
             lines += [
                 f"So this was not done: {row['text']}."
                 for row in tx.execute(
@@ -290,9 +297,9 @@ def _news(tx: Tx, conversation_id: int) -> list[str]:
                 )
             ]
         elif topic["data"]:
-            lines.append(f"She asked: {topic['data']['text']} Answer: {topic['data']['answer']['text']}")
+            lines.append(f"They asked: {topic['data']['text']} Answer: {topic['data']['answer']['text']}")
         elif topic["active"]:
-            lines.append(f"Remind her: {topic['text']}")
+            lines.append(f"Remind them: {topic['text']}")
     return lines
 
 
@@ -300,8 +307,8 @@ def _to_family(tx: Tx, call: dict, person: dict) -> str:
     if call["event_id"]:
         event = tx.execute("select kind from events where id = %s", [call["event_id"]]).fetchone()
         if event["kind"] == "emergency":
-            return f"{person['name']} may need help. Please ring her now."
-        return f"We stopped a suspicious call to {person['name']}. Please check with her."
+            return f"{person['name']} may need help. Please ring them now."
+        return f"We stopped a suspicious call to {person['name']}. Please check with them."
     item = tx.execute(
         "select i.data->>'text' as text, r.trust from items i join requests r on r.id = i.request_id"
         " where i.id = %s",
@@ -314,7 +321,7 @@ def family_message(name: str, text: str, trust: str) -> str:
     """The same words on the phone and on the page."""
     message = f"A message from {name}: {text}"
     if trust == "unverified":
-        message += " This came from a call using her number. Please ring her before acting on it."
+        message += f" This came from a call using {name}'s number. Please ring them before acting on it."
     return message
 
 
@@ -338,7 +345,7 @@ def known_facts(tx: Tx, person_id: int) -> str:
     family = [n for n in [p["family_name"], *(p["family_name"] or "").split()] if n and len(n) > 1]
     usual = _usual_orders(tx, p, now)
     secrets = [v for v in [*family, *address_parts(p), p["phone"], p["family_phone"]] if v]
-    text = ""
+    text = f"{call_them(p)}\n" if p["called"] else ""
     for line in [*map(_without_prices, lines), *usual]:
         if mentions(line, secrets) or phone_numbers(line):
             continue
@@ -381,11 +388,11 @@ def _errand_lines(tx: Tx, person_id: int, now: datetime) -> list[str]:
 def _progress(errand: ErrandFacts) -> str:
     contact = errand.contact_name or "the service"
     if errand.consent:
-        return f"she said yes, and it is being placed with {contact}. Not confirmed yet."
+        return f"agreed, and it is being placed with {contact}. Not confirmed yet."
     if errand.offer_id:
-        return "waiting for her yes or no. Nothing is ordered or booked yet."
+        return "waiting for a yes or no. Nothing is ordered or booked yet."
     if errand.needs_details:
-        return "some details still have to be checked with her."
+        return "some details still have to be checked."
     return f"asking {contact}. Nothing is ordered or booked yet."
 
 

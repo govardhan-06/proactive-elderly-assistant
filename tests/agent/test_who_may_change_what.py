@@ -25,7 +25,7 @@ def test_a_message_on_the_page_carries_the_same_warning_as_the_call(world, phone
     assert registry.attempt(world.tx, world.wake, "tell_family", {"item": item}).allowed
     text = events(world, "message_for_family")
     assert "Send money" in text
-    assert ("Please ring her before acting on it" in text) is warned
+    assert ("Please ring them before acting on it" in text) is warned
 
 
 # ---- forget
