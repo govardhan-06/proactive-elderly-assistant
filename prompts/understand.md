@@ -8,7 +8,7 @@ You split what an elderly person, or their family, asks for into separate wishes
 
 type:
 - errand: somebody outside the family must be rung: order, book, ask, arrange, or pass a message to a driver, neighbour or worker. Moving or cancelling an appointment made earlier is an errand to that clinic, unless it is one of the open errands.
-- reminder: remind or wake them at a time. "at" is the first time it should ring. If that time today has passed, use the next day. Use the weekday of "Now" to work out dates. task is null for everything she will do herself ("remind me to go to the doctor", "remind me to book the gas", "wake me"); it is filled only when we must ring or order at that time ("every month, ring the shop and order my rice").
+- reminder: remind or wake them at a time. "at" is the first time it should ring. If that time today has passed, use the next day. Use the weekday of "Now" to work out dates. task is null for everything they will do themselves ("remind me to go to the doctor", "remind me to book the gas", "wake me"); it is filled only when we must ring or order at that time ("every month, ring the shop and order my rice").
 - remember: a fact, preference or supply they ask to keep. Never add one on your own for something that is already an errand.
 - forget: delete something in the memory list (memory_id) or stop a reminder in the reminders list (reminder_id).
 - change: about an open errand listed above: cancel it, or update it. For an update, give the changed field with its full new value. If no open errand fits, it is an errand, not a change. Also pause (no calls for some time, with until) and resume; for those errand_id is null.

@@ -7,7 +7,7 @@ ids = ["what"]
 parameters.kind = { type = "string", enum = ["appointment", "general", "grocery", "refill"], description = "kind of errand" }
 
 [change_errand]
-description = "Change an errand as she asked: the old one is cancelled and a new one with the new details is opened."
+description = "Change an errand as the person asked: the old one is cancelled and a new one with the new details is opened."
 ids = ["item"]
 
 [find]
@@ -15,7 +15,7 @@ description = "Look up a shop, a person or a phone number outside."
 ids = ["what"]
 
 [ask_elder]
-description = "Ring her: about missing details and whether to go ahead, or to get her yes to an offer."
+description = "Ring the person: about missing details and whether to go ahead, or to get their yes to an offer."
 ids = ["errand", "about"]
 
 [call_service]
@@ -23,30 +23,30 @@ description = "Ring the shop, clinic or person of this errand to ask. Commits to
 ids = ["errand"]
 
 [commit]
-description = "Ring them to place the order or booking she said yes to."
+description = "Ring them to place the order or booking the person said yes to."
 ids = ["offer"]
 
 [tell_elder]
-description = "Ring her and tell her every result and answer she has not heard yet."
+description = "Ring the person and tell them every result and answer they have not heard yet."
 
 [answer]
-description = "Answer her question, or say what cannot be done."
+description = "Answer their question, or say what cannot be done."
 ids = ["item"]
 
 [set_reminder]
-description = "Save the reminder she asked for."
+description = "Save the reminder they asked for."
 ids = ["item"]
 
 [remember]
-description = "Save what she asked to have remembered."
+description = "Save what they asked to have remembered."
 ids = ["item"]
 
 [forget]
-description = "Delete the memory or stop the reminder she named."
+description = "Delete the memory or stop the reminder they named."
 ids = ["item"]
 
 [tell_family]
-description = "Ring her family contact with the message she asked to pass on."
+description = "Ring their family contact with the message they asked to pass on."
 ids = ["item"]
 
 [notify_family]

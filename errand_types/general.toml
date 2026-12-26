@@ -4,7 +4,7 @@ share_before_yes = ["request"]
 share_after_yes = ["person_name", "address"]
 commits = ["order", "booking", "cancellation", "message"]
 guidance = [
-  "Say only the request she confirmed. Add nothing about her.",
+  "Say only the request they confirmed. Add nothing about the person.",
   "Never transfer money, deal with bank accounts, loans or passwords, or call an emergency service.",
 ]
 
