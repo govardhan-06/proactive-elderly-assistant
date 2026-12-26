@@ -1,13 +1,14 @@
 """Tells the incoming line who may ring and what it may then use. Everyone else stays `unknown` there.
 
 Sent when it changed, at most once a minute. A number that is no longer hers is sent as unknown. Redis keeps
-which numbers were sent, with a hash of what was said about each.
+which numbers Sarvam has taken, with a hash of what was said about each, and the update still in progress.
 shortcut: if Redis loses that list, a number removed since the last update stays known at Sarvam; keep the
 list in a table when people are removed often.
 """
 
 import hashlib
 import json
+import logging
 
 from redis import Redis
 
@@ -16,6 +17,9 @@ from app.agent import wording
 from app.channels.sarvam import SarvamChannel
 from app.config import settings
 
+log = logging.getLogger(__name__)
+
+FORGET_AFTER_S = 900  # an update that never finishes, or cannot be asked about, is sent again
 UNKNOWN = {"caller_status": "unknown", "speaking_to": "", "known_facts": "", "errand_guide": ""}
 
 
@@ -41,6 +45,16 @@ def sync() -> int:
         ]
     key = f"known_callers:{settings.database_url.rsplit('/', 1)[-1]}"
     with Redis.from_url(settings.redis_url, decode_responses=True, socket_timeout=5) as redis:
+        if waiting := redis.get(f"{key}:sent"):
+            waiting = json.loads(waiting)
+            taken = channel.known_callers_taken(waiting["batches"])
+            if taken is None:
+                return 0
+            redis.delete(f"{key}:sent")
+            if taken:
+                _remember(redis, key, waiting["hashes"])
+            else:
+                log.warning("Sarvam did not take the last update of the known callers; it is sent again")
         sent = redis.hgetall(key)
         hashes = {user["user_phone_number"]: _hash(user) for user in users}
         changed = [u for u in users if sent.get(u["user_phone_number"]) != hashes[u["user_phone_number"]]]
@@ -48,12 +62,21 @@ def sync() -> int:
         changed += [{"user_phone_number": number, "app_variables": UNKNOWN} for number in gone]
         if not changed or not redis.set(f"{key}:wait", 1, nx=True, ex=60):
             return 0
-        channel.stream_known_callers(changed)
-        if hashes:
-            redis.hset(key, mapping=hashes)
-        if gone:
-            redis.hdel(key, *gone)
+        # first, without a hash: whatever happens next, Sarvam may know these numbers
+        redis.hset(key, mapping={user["user_phone_number"]: "" for user in changed})
+        batches = channel.stream_known_callers(changed)
+        told = {u["user_phone_number"]: hashes.get(u["user_phone_number"]) for u in changed}
+        redis.set(f"{key}:sent", json.dumps({"batches": batches, "hashes": told}), ex=FORGET_AFTER_S)
     return len(changed)
+
+
+def _remember(redis: Redis, key: str, hashes: dict[str, str | None]) -> None:
+    """None: it is no longer anybody's."""
+    for number, value in hashes.items():
+        if value is None:
+            redis.hdel(key, number)
+        else:
+            redis.hset(key, number, value)
 
 
 def errand_guide() -> str:

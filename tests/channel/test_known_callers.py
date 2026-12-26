@@ -11,13 +11,19 @@ from tests.channel import payloads
 LINE = {"deployment_id": "d-1", "app_id": payloads.ELDER, "status": "active", "phone_numbers": [payloads.US]}
 
 
+def saved(status="completed", rejected=0):
+    result = None if status == "processing" else {"rejected_records": rejected}
+    return {"cohort_id": "k-1", "status": status, "result": result}
+
+
 @pytest.fixture
 def redis(database):
     with Redis.from_url(settings.redis_url) as redis:
         key = f"known_callers:{settings.database_url.rsplit('/', 1)[-1]}"
-        redis.delete(key, f"{key}:wait")
+        keys = [key, f"{key}:wait", f"{key}:sent"]
+        redis.delete(*keys)
         yield lambda: redis.delete(f"{key}:wait")  # a minute passes
-        redis.delete(key, f"{key}:wait")
+        redis.delete(*keys)
 
 
 @pytest.fixture
@@ -29,7 +35,11 @@ def facts_text(monkeypatch):
 
 @pytest.fixture
 def line(provider, redis, facts_text):
-    provider.answers["/deployments"] = {"items": [LINE]}
+    provider.answers = {
+        "/deployments": {"items": [LINE]},
+        "/cohorts/stream": saved("processing"),
+        "/cohorts/k-1": saved(),
+    }
     return provider
 
 
@@ -74,7 +84,7 @@ def test_a_number_that_is_no_longer_hers_becomes_unknown(line, live_make, redis,
     line.answers["/cohorts/stream"] = httpx.Response(500)
     with pytest.raises(httpx.HTTPStatusError):
         known_callers.sync()
-    line.answers["/cohorts/stream"] = {}
+    line.answers["/cohorts/stream"] = saved("processing")
     redis()
     assert known_callers.sync() == 1  # nobody else changed, and the failed one is sent again
     redis()
@@ -90,9 +100,43 @@ def test_a_failed_update_is_sent_again(line, live_make, redis):
     line.answers["/cohorts/stream"] = httpx.Response(500)
     with pytest.raises(httpx.HTTPStatusError):
         known_callers.sync()
-    line.answers["/cohorts/stream"] = {}
+    line.answers["/cohorts/stream"] = saved("processing")
     redis()
     assert known_callers.sync() == 1
+
+
+@pytest.mark.parametrize("answer", [saved("failed"), saved(rejected=1)])
+def test_an_update_sarvam_did_not_take_is_sent_again(line, live_make, redis, answer):
+    live_make.person()
+    line.answers["/cohorts/k-1"] = answer
+    assert known_callers.sync() == 1
+    redis()
+    assert known_callers.sync() == 1
+    line.answers["/cohorts/k-1"] = saved()
+    redis()
+    assert known_callers.sync() == 0
+
+
+def test_somebody_removed_before_sarvam_confirmed_her_is_still_forgotten(line, live_make, redis):
+    live_make.person(phone="+919000000001")
+    line.answers["/cohorts/k-1"] = saved("failed")  # it may have taken some of them
+    known_callers.sync()
+    live_make.tx.execute("delete from people")
+    redis()
+    assert known_callers.sync() == 1
+    [user] = line.bodies("/cohorts/stream")[-1]["users"]
+    assert (user["user_phone_number"], user["app_variables"]) == ("+919000000001", UNKNOWN)
+
+
+def test_an_update_still_being_taken_is_waited_for(line, live_make, redis, facts_text):
+    person = live_make.person()
+    line.answers["/cohorts/k-1"] = saved("processing")
+    assert known_callers.sync() == 1
+    facts_text[person] = "newer"
+    redis()
+    assert known_callers.sync() == 0
+    line.answers["/cohorts/k-1"] = saved()
+    assert known_callers.sync() == 1  # what changed meanwhile
 
 
 def test_only_registered_people_are_known(line, live_make):
