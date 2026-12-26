@@ -248,3 +248,17 @@ def test_no_problem_takes_back_only_its_own_block_and_not_while_another_report_i
     settle(town, operator, providers.report(town.tx, town.anna.her, hers, "x"), "clear")
     settle(town, operator, scam(town, town.anna, hers), "clear")
     assert blocked(town) == [number]
+
+
+def test_a_shop_the_family_saves_itself_is_no_longer_tied_to_the_account(tx, make):
+    her, shop = (
+        make.person(),
+        make.row(
+            "providers", name="Shop", kind="other", phone=make.phone(), areas="Kochi", password_hash="x"
+        ),
+    )
+    phone = tx.execute("select phone from providers where id = %s", [shop]).fetchone()["phone"]
+    contact = make.contact(her, name="Shop", phone=phone, source="provider", provider_id=shop)
+    assert actions.add_contact(tx, her, "Our shop", phone, source="family") == contact
+    row = tx.execute("select provider_id from contacts where id = %s", [contact]).fetchone()
+    assert row["provider_id"] is None

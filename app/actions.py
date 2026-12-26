@@ -80,7 +80,7 @@ def add_contact(
     tx.execute(
         "insert into contacts (person_id, name, kind, phone, source) values (%s, %s, %s, %s, %s)"
         " on conflict (person_id, phone) do update"
-        " set name = excluded.name, kind = excluded.kind, source = excluded.source"
+        " set name = excluded.name, kind = excluded.kind, source = excluded.source, provider_id = null"
         " where excluded.source in ('setup', 'family')",
         [person_id, name, kind, phone, source],
     )
