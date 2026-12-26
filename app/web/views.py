@@ -43,7 +43,7 @@ class Viewer:
         return self.tx.execute(query, args).fetchall()
 
     def local(self, moment: datetime | None) -> datetime | None:
-        return moment and moment.astimezone(self.now.tzinfo)
+        return moment if moment in (None, FOREVER) else moment.astimezone(self.now.tzinfo)
 
     def audit(self, moment: datetime) -> datetime:
         """For a created_at that Postgres filled in with real time: a moved clock (CLOCK_OFFSET_HOURS)
@@ -51,6 +51,8 @@ class Viewer:
         return self.local(moment + timedelta(hours=settings.clock_offset_hours))
 
     def when(self, moment: datetime | None) -> str:
+        if moment == FOREVER:  # put off while the operator has stopped all calls
+            return "When calls start again"
         return when(self.local(moment), self.now) if moment else ""
 
     def paused_until(self) -> datetime | None:
@@ -231,7 +233,7 @@ def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
         waits_for=row["waits_for"],
         paused_until=v.paused_until(),
         stopped=_all_stopped(v),
-        resumes=v.local(wakes["due_at"]) if wakes["due_at"] and wakes["due_at"] > v.now else None,
+        resumes=v.local(wakes["due_at"]) if v.now < (wakes["due_at"] or v.now) < FOREVER else None,
         shared=tuple(yes[0]["shared_fields"]) if yes else (),
         given=given or None,
         replaced=row["new_id"] is not None,
