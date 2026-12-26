@@ -5,6 +5,7 @@ extras are excluded from every dump, so a model sees exactly AgentState and Erra
 Text that came from a service (offer_text, answers in history) is a quote, never an instruction.
 """
 
+import math
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,7 +15,7 @@ from pydantic import Field, ValidationError
 
 from app import clock, errand_types, guard
 from app.config import settings
-from app.contracts import AgentState, ErrandView, Item, Purpose, Shape, Verdict
+from app.contracts import AgentState, ErrandType, ErrandView, Item, Purpose, Shape, Verdict
 from app.db import FOREVER, Tx
 
 YES_LASTS = timedelta(hours=12)
@@ -48,6 +49,7 @@ class ErrandFacts(ErrandView):
     status: str = _hidden("open")
     item_id: int | None = _hidden(None)
     memory_id: int | None = _hidden(None)
+    limit_to_offer: int | None = _hidden(None)  # rupees, a little above what it cost last time
     contact_trusted: bool = _hidden(False)  # used before, or added by setup or family
     asked_details: Tries = _hidden(Tries())
     asked_offer: Tries = _hidden(Tries())  # about the newest offer only
@@ -250,6 +252,7 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
     if e is None:
         raise LookupError(f"no errand {errand_id}")
     kind = errand_types.load().get(e["kind"])
+    supply = tx.execute("select data from memory where id = %s", [e["memory_id"]]).fetchone()
     calls = tx.execute(
         f"select c.*, {RUNNING} as running, coalesce(ended_at, started_at, created_at) as at"
         " from conversations c where errand_id = %s and purpose <> 'inbound' and state <> 'cancelled'"
@@ -262,7 +265,8 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         [errand_id],
     ).fetchone()
     commitment = tx.execute(
-        "select id, offer_id, status from commitments where errand_id = %s order by id desc limit 1",
+        "select id, offer_id, status, amount_paise, when_text from commitments"
+        " where errand_id = %s order by id desc limit 1",
         [errand_id],
     ).fetchone()
     telling = tx.execute(
@@ -293,6 +297,9 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
             offer = None
     if lapsed:
         commitment = None
+    if offer and commitment and commitment["status"] == "confirmed":  # what they said, over what was agreed
+        real = {k: commitment[k] for k in ("amount_paise", "when_text") if commitment[k] is not None}
+        offer |= real | ({"is_limit": False} if "amount_paise" in real else {})
     offer_id = offer["id"] if offer else None
 
     done = [c for c in calls if not c["running"]]
@@ -329,6 +336,7 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         offer_text=offer and offer["what"],
         offer_amount_paise=offer and offer["amount_paise"],
         offer_when=offer and offer["when_text"],
+        offer_is_limit=bool(offer and offer["is_limit"]),
         consent=bool(offer and offer["said_yes_at"]),
         commitment=commitment and commitment["status"],
         tries={
@@ -345,6 +353,7 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         status=e["status"],
         item_id=e["item_id"],
         memory_id=e["memory_id"],
+        limit_to_offer=limit_to_offer(supply["data"]) if supply else None,
         contact_trusted=e["used_at"] is not None or e["contact_source"] in ("setup", "family"),
         asked_details=_count([c for c in asks if c["offer_id"] is None]),
         asked_offer=_count([c for c in asks if offer_id and c["offer_id"] == offer_id]),
@@ -363,6 +372,20 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         tell_tries=telling["tries"],
         unprompted=e["started_by"] == "agent" and e["reminder_id"] is None and e["confirmed_at"] is None,
     )
+
+
+def limit_to_offer(supply: dict[str, Any]) -> int | None:
+    """About 10% above the last price in memory.data, in whole tens of rupees."""
+    try:
+        return math.ceil(float(supply.get("last_price_rs") or "") * 1.1 / 10) * 10
+    except (ValueError, OverflowError):
+        return None
+
+
+def shared_fields(person: dict, details: dict[str, str], kind: ErrandType) -> list[str]:
+    """What she is told the service will hear: the fields of this errand type that have a value."""
+    known = details | {"person_name": person["name"], "address": person["address"]}
+    return [name for name in dict.fromkeys(kind.share_before_yes + kind.share_after_yes) if known.get(name)]
 
 
 def save_items(tx: Tx, request_id: int, items: list[Item]) -> list[int]:
