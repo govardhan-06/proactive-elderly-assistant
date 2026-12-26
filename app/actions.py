@@ -174,6 +174,21 @@ def resume(tx: Tx, person_id: int) -> None:
     )
 
 
+def stop_everything(tx: Tx) -> None:
+    """No call for anybody until start_everything. The agents' waiting work is put off with no end."""
+    tx.execute("update switches set is_on = true where name = 'pause_everything'")
+
+
+def start_everything(tx: Tx) -> None:
+    """Turn the switch off here, not in SQL: this also wakes what the stop put off."""
+    tx.execute("update switches set is_on = false where name = 'pause_everything'")
+    tx.execute(
+        "update wakeups set due_at = %s"
+        " where status = 'pending' and reason = 'deferred' and due_at = 'infinity'",
+        [clock.now()],
+    )
+
+
 def defer(tx: Tx, person_id: int, until: datetime) -> None:
     """One pending `deferred` wake-up per person, at the earliest time asked for."""
     tx.execute(

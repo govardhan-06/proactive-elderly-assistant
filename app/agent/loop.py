@@ -131,6 +131,8 @@ def _look(wake: Wake) -> Wake:
             tidy.give_up(tx, wake["wakeup_id"])
             return _finish(tx, wake)
         quiet = steps and steps[-1]["tool"] == "do_nothing" and steps[-1]["allowed"]
+        if state.wake_reason == "deferred":  # it woke only to go on; still blocked, it has nothing to choose
+            quiet = quiet or not any(registry.TOOLS[offer.name].progress for offer in offers)
         if quiet or len(steps) >= MAX_STEPS or [offer.name for offer in offers] == ["do_nothing"]:
             if allowed.movable:
                 actions.defer(tx, person_id, state.now + timedelta(minutes=1))  # out of steps, not of work
