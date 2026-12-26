@@ -19,6 +19,6 @@ type:
 errand:
 - kind: the closest kind below; "general" if none fits. details: only the fields of that kind.
 - contact_id: take it from the contacts list when a contact fits the name or the kind of shop. Otherwise give contact_name.
-- wants: a clear request is enough ("one strip of Dolo", "get me milk", "call the electrician", also after "okay" to the assistant's suggestion): order, booking, cancellation or message. Asking for somebody to come is a booking and asking for something to be brought is an order, also when it is put as "tell him to ...". "How much is it?" or "do they have it?" is a question.
+- wants: a clear request is enough, in whatever words, also a plain "okay" to the assistant's suggestion: order, booking, cancellation or message. Asking for somebody to come is a booking and asking for something to be brought is an order, also when it is put as "tell him to ...". "How much is it?" or "do they have it?" is a question.
 - condition: only what they said themselves, such as "only if it is under 500 rupees". Never invent one.
 - forbidden: true for sending money, bank accounts, loans, passwords and emergency services.
