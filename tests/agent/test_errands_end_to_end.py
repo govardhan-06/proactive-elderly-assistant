@@ -306,3 +306,31 @@ def test_two_people_with_the_same_pharmacy_share_nothing(live):
     assert "goat" not in state.model_dump_json() and "milk" not in state.model_dump_json()
     assert state.errands[0].offer_id is None
     assert "rye" not in w.state().model_dump_json()
+
+
+@pytest.mark.parametrize("missed", [0, 2])
+def test_an_order_stopped_because_her_yes_grew_old_starts_again_with_a_new_offer(live, missed):
+    """Delivery cancels such a call at the moment of sending; nobody was rung, so nobody was unreachable."""
+    errand, offer, commitment = live.w.committed("not_placed")
+    live.w.missed("commit", errand, times=missed, commitment_id=commitment)
+    old = {"state": "cancelled", "cancel_reason": "her yes is too old"}
+    live.w.call("commit", errand, commitment_id=commitment, **old)
+    live.at(clock.now() + timedelta(hours=12))
+    live.at(clock.now().replace(hour=10) + timedelta(days=1))
+    live.w.new_wake("conversation_ended")
+    live.answer("ask_service", service=OFFER)
+    live.answer("ask_elder", consent=YES)
+    live.answer("commit", commit={"result": "confirmed"})
+    assert live.w.one("select count(*) from commitments where offer_id = %s", offer) == 1
+    live.answer("tell_elder")
+    live.quiet()
+    assert live.w.one("select outcome from errands") == "done"
+
+
+def test_an_order_nobody_answered_is_still_unreachable_however_old_her_yes_is(live):
+    errand, _, commitment = live.w.committed("not_placed")
+    live.w.missed("commit", errand, times=3, commitment_id=commitment)
+    live.at(clock.now() + timedelta(days=1))
+    live.w.new_wake("conversation_ended")
+    live.answer("tell_elder")
+    assert live.w.one("select outcome from errands") == "unreachable"
