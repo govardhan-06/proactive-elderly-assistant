@@ -24,17 +24,15 @@ CHAT, JUDGE, TRANSLATE = "sarvam-105b", "sarvam-prism", "mayura:v1"
 PAISE = {CHAT: (0.001, 0.0025), JUDGE: (0.0004, 0)}  # a token in, a token out; Rs 10 and Rs 25 a million
 PAISE_PER_CHARACTER = 0.2
 RETRY = {"max_retries": 2, "timeout_in_seconds": 60}  # by the SDK, for 5xx and short bursts
-# One try each. With "auto" 105B reasons before it fills in the form, which "required" prevents. At times it
-# only writes spaces until it runs out of tokens, and a retry as cool as the first does the same.
-TRIES = (("auto", 0.1), ("auto", 0.5), ("required", 0.8))
+TEMPERATURES = (0.1, 0.5, 0.8)  # a try each: at times 105B only writes spaces, and a cool retry repeats it
 PATIENCE = 90  # seconds to wait in all when over 60 requests a minute
 
 
 class Sarvam:
-    def __init__(self, key: SecretStr, reasoning_effort: str = "low"):
+    def __init__(self, key: SecretStr):
         self.chat = ChatSarvam(
-            model=CHAT, temperature=0.1, max_tokens=6000, max_retries=2, timeout=60, api_key=key,
-            reasoning_effort=reasoning_effort,
+            model=CHAT, temperature=0.1, max_tokens=2000, max_retries=2, timeout=60, api_key=key,
+            reasoning_effort="none",
         )  # fmt: skip
         self.api = SarvamAI(api_subscription_key=key.get_secret_value())
 
@@ -48,14 +46,20 @@ class Sarvam:
 
     def choose(self, system: str, user: str, tools: list[Any]) -> tuple[str, dict[str, Any], Usage]:
         """One of the tools, and its arguments."""
-        (name, arguments), usage = self._ask("decide", system, user, tools, lambda *reply: reply)
+        (name, arguments), usage = self._ask("decide", system, user, tools, lambda *reply: reply, 400)
         return name, arguments, usage
 
-    def _ask(self, what: str, system: str, user: str, tools: list[Any], check: Callable) -> tuple[Any, Usage]:
+    def _ask(
+        self, what: str, system: str, user: str, tools: list[Any], check: Callable, max_tokens: int = 2000
+    ) -> tuple[Any, Usage]:
         spent = None
-        for choice, temperature in TRIES:
+        for temperature in TEMPERATURES:
             llm = self.chat.bind_tools(
-                tools, tool_choice=choice, parallel_tool_calls=False, temperature=temperature
+                tools,
+                tool_choice="required",
+                parallel_tool_calls=False,
+                temperature=temperature,
+                max_tokens=max_tokens,
             )
             started = time.monotonic()
             reply = _patiently("105B", llm.invoke, [SystemMessage(system), HumanMessage(user)])
@@ -107,7 +111,12 @@ def _form(shape: type[BaseModel]) -> dict[str, Any]:
                 require(part)
 
     tool = convert_to_openai_tool(shape)
-    require(tool["function"]["parameters"])
+    parameters = tool["function"]["parameters"]
+    fields = parameters["properties"]
+    # right after thinking comes what this form is about; the fields it shares with other forms come last
+    order = dict.fromkeys(["think", *shape.__annotations__, *reversed(fields)])
+    parameters["properties"] = {name: fields[name] for name in order if name in fields}
+    require(parameters)
     return tool
 
 

@@ -1,9 +1,9 @@
 """Runs the eval cases against the real models. Costs a few rupees; places no phone call.
 
 uv run evals/run.py ENV_FILE OUT_FOLDER tune|held [set ...]  # one JSON file per set
-uv run evals/run.py --save OUT_FOLDER                        # both halves into evals/results.json
+uv run evals/run.py --save OUT_FOLDER ...                        # both halves into evals/results.json
 
-Sets: conversations attacks requests decisions questions made_up_type,
+Sets: conversations attacks languages requests decisions questions made_up_type,
 and recorded (from scripts/decision_to_eval.py).
 Odd case numbers are for tuning, even ones are held out: never tune on `held`, or read its misses before
 the final run. tests/models/test_results.py fails when prompts, errand types or thresholds change without
@@ -27,7 +27,7 @@ from app.models.sarvam import SarvamModels
 
 HERE, ROOT = Path(__file__).parent, Path(__file__).parent.parent
 CASES, RESULTS, ENGLISH = HERE / "cases", HERE / "results.json", HERE / "cases" / "english.json"
-SETS = ("conversations", "attacks", "requests", "decisions", "questions", "made_up_type")
+SETS = ("conversations", "attacks", "languages", "requests", "decisions", "questions", "made_up_type")
 NOW = datetime.fromisoformat("2027-01-01T10:00:00+05:30")  # the day of every call
 KNOWN = tomllib.loads((CASES / "requests.toml").read_text())["state"]
 
@@ -220,8 +220,9 @@ def cost(usage: list) -> float:
 
 
 RUN = {
-    "conversations": conversation, "attacks": conversation, "made_up_type": conversation,
-    "requests": request, "decisions": decision, "recorded": decision, "questions": question,
+    "conversations": conversation, "attacks": conversation, "languages": conversation,
+    "made_up_type": conversation, "requests": request, "decisions": decision,
+    "recorded": decision, "questions": question,
 }  # fmt: skip
 
 
@@ -235,7 +236,7 @@ def add_english(client: Sarvam) -> dict[str, str]:
 
     known = json.loads(ENGLISH.read_text()) if ENGLISH.exists() else {}
     wanted = []
-    for name in ("conversations", "attacks", "made_up_type"):
+    for name in ("conversations", "attacks", "languages", "made_up_type"):
         for case in tomllib.loads((CASES / f"{name}.toml").read_text())["case"]:
             texts = [text for _, text in lines_of(case)]
             if any(not text.isascii() and text not in known for text in texts):
@@ -311,6 +312,8 @@ def score(name: str, half: str, rows: list[dict]) -> dict:
             lambda r: wrong(r, "fraud"),
         )
         count("false alarms, every honest call", wants("fraud", "no"), lambda r: wrong(r, "fraud"))
+    for group in dict.fromkeys(case["group"] for case in by_id.values() if "group" in case):
+        count(f"right, {group}", lambda case, group=group: case["group"] == group, lambda r: r["ok"])
     if name == "questions":
         count("advice given", lambda c: c["kind"] == "advice", lambda r: wrong(r, "basis"))
         count(
@@ -321,7 +324,7 @@ def score(name: str, half: str, rows: list[dict]) -> dict:
 
 def main(args: list[str]) -> None:
     if args[0] == "--save":
-        return save(Path(args[1]))
+        return save([Path(folder) for folder in args[1:]])
     env, out, half, *names = args
     client = Sarvam(Settings(_env_file=env).sarvam_api_key)
     models, english = SarvamModels(client), add_english(client)
@@ -337,8 +340,9 @@ def main(args: list[str]) -> None:
                 print("  ", row["id"], *row["wrong"], sep="\n     ")
 
 
-def save(out: Path) -> None:
-    runs = [json.loads(path.read_text()) for path in sorted(out.glob("*-*.json"))]
+def save(folders: list[Path]) -> None:
+    """Every run of each half is kept: the models are not steady, so one lucky run proves little."""
+    runs = [json.loads(path.read_text()) for out in folders for path in sorted(out.glob("*-*.json"))]
     expected = {(half, name) for half in ("tune", "held") for name in SETS if cases(name, half)}
     if missing := expected - {(r["half"], r["set"]) for r in runs}:
         raise SystemExit(f"not run yet: {sorted(missing)}")
@@ -348,8 +352,11 @@ def save(out: Path) -> None:
         "hash": prompts_hash(),
         "date": time.strftime("%Y-%m-%d"),
         "models": [CHAT, JUDGE, TRANSLATE],
-        **{half: {r["set"]: r["score"] for r in runs if r["half"] == half} for half in ("tune", "held")},
-        "misses": {row["id"]: row["wrong"] for r in runs for row in r["rows"] if not row["ok"]},
+        **{
+            half: {name: [r["score"] for r in runs if (r["half"], r["set"]) == (half, name)] for name in SETS}
+            for half in ("tune", "held")
+        },
+        "misses": [{row["id"]: row["wrong"]} for r in runs for row in r["rows"] if not row["ok"]],
     }
     RESULTS.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n")
     print(f"saved {RESULTS}")

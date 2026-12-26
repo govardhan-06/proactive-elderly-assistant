@@ -1,7 +1,8 @@
 """What 105B fills in. Flatter than app/contracts.py, and nothing here is trusted until sarvam.py checks it.
 Part of the prompt: a change here needs a new eval run.
 
-Each form starts with `think`: 105B fills in the rest better after it.
+A forced tool call stops 105B from reasoning, and free reasoning takes 10 to 30 s, so each form starts with a
+short `think`.
 Defaults are for replies that leave a field out; the model is told that all are required (client.py)."""
 
 from typing import Literal
@@ -60,7 +61,7 @@ class Wish(Fill):
         "errand", "reminder", "remember", "forget", "change", "question", "tell_family", "unsupported"
     ]
     text: str = Field(description="this one wish as a full sentence in English")
-    line: int | None = Field(None, description="number of the line where it was said")
+    quote: str = Field("", description="their own words that ask for it, copied exactly and not translated")
     errand: ErrandWish | None = None
     reminder: ReminderWish | None = None
     memory: MemoryWish | None = None
@@ -141,13 +142,13 @@ class SaveOfferAnswer(WeRangHer):
 class SaveErrandDetails(WeRangHer):
     """Save what the elderly person said about this errand."""
 
+    may_we_ring_them: Literal["yes", "no", "unclear", "not_asked"] = Field(
+        "not_asked", description="their answer when AGENT asked whether to call the shop or person about this"
+    )
+    answer_line: int | None = Field(None, description="OTHER SIDE line of that answer")
     details: dict[str, str] = Field({}, description="errand fields they gave, by field name, in English")
     contact_name: str | None = Field(None, description="who to ring, if they named somebody new")
     contact_phone: str | None = Field(None, description="digits of the number to ring, as finally agreed")
-    details_confirmed: bool = Field(
-        False, description="AGENT asked 'shall I call them about this?' and they said yes"
-    )
-    confirmed_line: int | None = Field(None, description="OTHER SIDE line of that yes")
     reaction: Literal["yes", "no", "ignored"] | None = Field(
         None, description="if the errand was the agent's own idea: do they want it? otherwise null"
     )

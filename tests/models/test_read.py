@@ -161,16 +161,27 @@ def test_an_offer_of_a_kind_this_errand_cannot_commit_to_is_unclear():
     assert service(kind="message").result == "unclear"
 
 
-def commit(scores=None, **changes):
+def test_only_the_service_can_name_a_price_or_a_time():
+    def read(reply):
+        said = SERVICE | {"when_text": "tomorrow by 5"}
+        return models(SaveServiceReply=said).read(call("ask_service", "480? Tomorrow by 5?", reply)).service
+
+    assert read("Yes, that is right").result == "unclear"
+    assert read("480, and tomorrow by five").offer.when_text == "tomorrow by 5"
+    assert read("480, maybe later").offer.when_text is None
+
+
+def commit(scores=None, reply="Yes, taken, 480", **changes):
     said = {"result": "confirmed", "kind": "order", "amount_rupees": 480, "result_line": 2} | changes
-    inp = call("commit", "480?", "Yes, taken", offer=OFFER)
+    inp = call("commit", "480?", reply, offer=OFFER)
     return models(SaveCommitReply=said, scores=scores).read(inp).commit
 
 
 def test_a_commit_needs_both_models_and_the_same_price():
     assert commit().result == "confirmed"
     assert commit(scores={"commit_confirmed": 0.4}).result == "unclear"
-    changed = commit(amount_rupees=520)
+    changed = commit(amount_rupees=520, reply="Taken, 520 now")
+    assert commit(amount_rupees=520).result == "confirmed"  # nobody said 520
     assert (changed.result, changed.new_offer.amount_paise) == ("changed", 52000)
     assert commit(result="changed", amount_rupees=None).result == "unclear"
 
@@ -179,8 +190,8 @@ NEW = {
     "identity_confirmed": True,
     "contact_phone": "90000 12345",
     "contact_name": "Babu",
-    "details_confirmed": True,
-    "confirmed_line": 2,
+    "may_we_ring_them": "yes",
+    "answer_line": 2,
     "heard": True,
 }
 
@@ -209,7 +220,7 @@ def test_a_yes_to_calling_needs_her_words():
         return models(SaveCallWithHer=NEW | said).read(call("ask_elder", "Shall I call Babu?", "Yes, call"))
 
     assert read().details_confirmed and read().key_lines[0].original == "Yes, call"
-    assert not read(confirmed_line=None).details_confirmed and not read(confirmed_line=1).details_confirmed
+    assert not read(answer_line=None).details_confirmed and not read(answer_line=1).details_confirmed
 
 
 MILK_ERRAND = {
@@ -222,8 +233,8 @@ MILK_ERRAND = {
 BIJU_ERRAND = {"kind": "nonsense", "goal": "Tell Biju", "contact_id": 77}
 MILK = {
     "items": [
-        {"type": "errand", "text": "Get milk", "line": 2, "errand": MILK_ERRAND},
-        {"type": "errand", "text": "Tell Biju", "line": 2, "after_item": 0, "errand": BIJU_ERRAND},
+        {"type": "errand", "text": "Get milk", "quote": "Get milk", "errand": MILK_ERRAND},
+        {"type": "errand", "text": "Tell Biju", "quote": "tell Biju", "after_item": 0, "errand": BIJU_ERRAND},
     ]
 }
 
@@ -236,13 +247,13 @@ def wishes(purpose, person="Ammini", said=None, scores=None):
         SaveWishes=MILK,
         scores=scores,
     )
-    return fake.read(call(purpose, "Hello?", "Get milk", person=person))
+    return fake.read(call(purpose, "Hello?", "Get milk and tell Biju", person=person))
 
 
 def test_wishes_are_checked_against_what_exists():
     milk, tell = wishes("tell_elder").items
     assert milk.errand.details == {"items": "milk"} and milk.errand.contact_id == 1 and milk.errand.confirmed
-    assert milk.evidence.original == "Get milk"
+    assert milk.evidence.original == "Get milk and tell Biju"
     assert (tell.errand.kind, tell.errand.contact_id, tell.after_item) == ("general", None, 0)
     assert tell.errand.details == {"request": "Tell Biju"}
 
@@ -253,6 +264,39 @@ def test_the_second_model_must_agree_that_she_said_yes_to_calling():
 
 def test_the_errand_of_the_call_itself_is_not_a_new_wish():
     assert wishes("tell_elder", scores={"wish_new": 0.1}).items == []
+    assert wishes("inbound", scores={"wish_new": 0.1}).items  # she rang us: nothing to confuse it with
+
+
+@pytest.mark.parametrize(
+    "details, contact, kept",
+    [
+        ({"medicine": "Telma 40", "strength": "40 mg", "quantity": "30 tablets"}, 1, False),
+        ({"medicine": "Telma"}, None, False),
+        ({"medicine": "Shelcal 500"}, 1, True),
+        ({"medicine": "Telma 80"}, 1, True),
+    ],
+)
+def test_her_answer_about_this_errand_is_not_a_second_errand(details, contact, kept):
+    errand = {"kind": "refill", "goal": "g", "details": details, "contact_id": contact}
+    wish = {"type": "errand", "text": "Order it", "quote": "Yes, order it", "errand": errand}
+    fake = models(SaveCallWithHer=HER, SaveWishes={"items": [wish]})
+    assert bool(fake.read(call("ask_elder", *ASK, offer=OFFER)).items) == kept
+
+
+def test_a_wish_she_never_said_is_dropped_and_the_order_still_holds():
+    invented = {"type": "question", "text": "Weather?", "quote": "How is the weather tomorrow?"}
+    ours = {"type": "question", "text": "News?", "quote": "Anything else"}
+    twice = MILK["items"][0]
+    items = {"items": [invented, ours, twice, twice, MILK["items"][1] | {"after_item": 2}]}
+    fake = models(SaveCallWithHer={"identity_confirmed": True}, SaveWishes=items)
+    kept = fake.read(call("tell_elder", "Anything else?", "Get milk and tell Biju")).items
+    assert [(i.text, i.after_item) for i in kept] == [("Get milk", None), ("Tell Biju", 0)]
+
+
+def test_a_request_is_never_lost_when_nothing_can_be_read_from_it():
+    lost = {"items": [{"type": "question", "text": "?", "quote": "not in it"}]}
+    [item] = models(SaveRequest=lost).understand("Hmm, the thing", STATE)[0]
+    assert (item.type, item.text) == ("unsupported", "Hmm, the thing")
 
 
 def test_whose_wishes_are_kept():
@@ -296,7 +340,8 @@ STATE = AgentState(
 
 
 def understand(text, *items):
-    found, usage = models(SaveRequest={"items": list(items)}).understand(text, STATE)
+    items = [{"quote": text} | item for item in items]
+    found, usage = models(SaveRequest={"items": items}).understand(text, STATE)
     assert usage
     return found
 
@@ -318,7 +363,7 @@ def test_a_typed_number_must_really_be_in_the_text():
 def test_times_are_hers_and_never_in_the_past():
     def at(when, repeat="none"):
         wish = {"type": "reminder", "text": "r", "reminder": {"text": "r", "at": when, "repeat": repeat}}
-        return understand("x", wish)[0]
+        return understand("remind me", wish)[0]
 
     assert at("2027-01-05T06:00").reminder.at.isoformat() == "2027-01-05T06:00:00+05:30"
     assert at("2027-01-04T08:00", "daily").reminder.at.isoformat() == "2027-01-05T08:00:00+05:30"
@@ -333,7 +378,7 @@ def test_a_pause_with_an_end_and_an_unknown_id():
         "text": "No calls",
         "change": {"action": "pause", "errand_id": 99, "until": "2027-01-06T09:00"},
     }
-    [item] = understand("x", wish)
+    [item] = understand("no calls please", wish)
     assert item.change.errand_id is None
     assert item.change.details == {"until": "2027-01-06T09:00:00+05:30"}
 
@@ -346,7 +391,8 @@ OFFERS = [
 
 
 def test_only_an_offered_tool_can_be_chosen():
-    assert models(choose=("call_service", {"errand": 12})).decide(STATE, OFFERS).arguments == {"errand": 12}
+    chosen = ("call_service", {"why_this_step": "she confirmed it", "errand": 12})
+    assert models(choose=chosen).decide(STATE, OFFERS).arguments == {"errand": 12}
     with pytest.raises(ModelUnavailable):
         models(choose=("commit", {"offer": 1})).decide(STATE, OFFERS)
 

@@ -34,12 +34,13 @@ from app.contracts import (
     Turn,
     Usage,
 )
-from app.models import rules, shapes
+from app.models import quotes, rules, shapes
 from app.models.client import add_usage
 from app.models.redact import hide_text, hide_turns
 from app.models.rules import JUDGE, PROMPTS
 from app.numbers import BadNumber, normal_number
 
+WHY = "why_this_step"
 HER_CALLS = ("ask_elder", "tell_elder")
 
 
@@ -62,11 +63,13 @@ class SarvamModels:
         def number_is_there(number: str) -> bool:
             return number.removeprefix("+91") in typed
 
-        items = _items(saved.items, state.now, known, number_is_there)
+        said = [Turn(role="user", original=text)]
+        items = _items(saved.items, said, state.now, known, number_is_there)
         for item in items:  # only a call can hold her yes to "Shall I call them?"
+            item.evidence = None
             if item.errand:
                 item.errand.confirmed = False
-        return items, [usage]
+        return items or [Item(type="unsupported", text=text[:300])], [usage]
 
     def read(self, inp: ReadInput) -> Reading:
         inp = inp.model_copy(update={"turns": hide_turns(inp.turns)})
@@ -113,12 +116,9 @@ class SarvamModels:
         known = _her_records(inp)
         system = _prompt("understand", _types(inp.errand_type)) + "\n\n" + _prompt("understand_call")
         saved, used = self.client.fill("understand", system, text, shapes.SaveWishes)
-        wishes = saved.items[:6]
-        items = _items(wishes, inp.now, known, lambda number: number == _heard_number(inp))
-        lines = _Lines(inp.turns, self.client, [])
-        for item, wish in zip(items, wishes, strict=True):
-            item.evidence = lines.evidence(wish.line)
-        usage = [used, *lines.usage]
+        items = _items(saved.items, inp.turns, inp.now, known, lambda n: n == _heard_number(inp))[:6]
+        usage = [used]
+        lines = _Lines(inp.turns, self.client, usage)
         if not items:
             return [], usage
         questions = {}
@@ -133,11 +133,15 @@ class SarvamModels:
                 item.evidence is None or scores[f"wish_confirmed:{i}"] < rules.AT["wish_confirmed"]
             ):
                 item.errand.confirmed = False
-        new = [i for i in range(len(items)) if scores[f"wish_new:{i}"] >= rules.AT["wish_new"]]
-        for i in new:
-            first = items[i].after_item
-            items[i].after_item = new.index(first) if first in new else None
-        return [items[i] for i in new], [*usage, used]
+        new = _only(items, [
+            i for i, item in enumerate(items)
+            # when she rings us there is no errand of this call that it could be confused with
+            if inp.purpose == "inbound"
+            or (scores[f"wish_new:{i}"] >= rules.AT["wish_new"] and not _is_this_errand(item, inp))
+        ])  # fmt: skip
+        for item in new:
+            item.evidence = lines.evidence(quotes.find(item.evidence.original, inp.turns, "user"))
+        return new, [*usage, used]
 
     def _call_with_her(self, reading, inp, said, score, items, lines) -> None:
         reading.identity_confirmed = rules.both(said.identity_confirmed, score, "identity")
@@ -156,9 +160,9 @@ class SarvamModels:
             reading.consent.evidence = evidence
             return
         reading.reaction = said.reaction
-        her_yes = lines.evidence(said.confirmed_line, role="user")
+        her_yes = lines.evidence(said.answer_line, role="user")
         reading.details_confirmed = her_yes is not None and rules.both(
-            said.details_confirmed, score, "details_confirmed"
+            said.may_we_ring_them == "yes", score, "details_confirmed"
         )
         if reading.details_confirmed:
             reading.key_lines = [her_yes]
@@ -170,19 +174,14 @@ class SarvamModels:
         reading.contact_phone = number if number and number == _heard_number(inp) else None
 
     def decide(self, state: AgentState, offers: list[ToolOffer]) -> Decision:
-        tools = [
-            {
-                "type": "function",
-                "function": {"name": o.name, "description": o.description, "parameters": o.parameters},
-            }
-            for o in offers
-        ]
+        tools = [_with_why(offer) for offer in offers]
         facts = json.dumps(state.model_dump(mode="json", exclude_defaults=True), ensure_ascii=False, indent=1)
         name, arguments, usage = self.client.choose(
             _prompt("decide"), f"<facts>\n{_plain(facts)}\n</facts>", tools
         )
         if name not in {offer.name for offer in offers}:
             raise ModelUnavailable(f"105B chose {name!r}, which was not offered")
+        arguments = {key: value for key, value in arguments.items() if key != WHY}
         return Decision(tool=name, arguments=arguments, usage=usage)
 
     def answer(self, question: str, facts: list[str], language: str) -> tuple[Answer, Usage]:
@@ -200,6 +199,17 @@ class SarvamModels:
                 said.about = "advice"
         basis = {"her_facts": "facts", "general": "general"}.get(said.about, "none")
         return Answer(text=said.text, basis=basis, offer_to_ask=said.about == "changes"), usage
+
+
+def _with_why(offer: ToolOffer) -> dict[str, Any]:
+    """The tool with one more field in front, so that 105B thinks before it picks the ids. Never passed on."""
+    parameters = offer.parameters | {
+        "properties": {WHY: {"type": "string", "description": "first, briefly: which rule applies, and why"}}
+        | offer.parameters.get("properties", {}),
+        "required": [WHY, *offer.parameters.get("required", [])],
+    }
+    function = {"name": offer.name, "description": offer.description, "parameters": parameters}
+    return {"type": "function", "function": function}
 
 
 # ---- what the models are shown --------------------------------------------------
@@ -335,8 +345,11 @@ class _Lines:
 # ---- what is kept of their answers -------------------------------------------------
 
 
-def _items(wishes: list[shapes.Wish], now: datetime, known: dict[str, list], number_ok) -> list[Item]:
-    items = []
+def _items(
+    wishes: list[shapes.Wish], said: list[Turn], now: datetime, known: dict[str, list], number_ok
+) -> list[Item]:
+    """The wishes whose quote is really in what she said, once each."""
+    items, keep, seen = [], [], set()
     for i, wish in enumerate(wishes):
         item = Item(type=wish.type, text=hide_text(wish.text)[:300])
         try:
@@ -359,8 +372,31 @@ def _items(wishes: list[shapes.Wish], now: datetime, known: dict[str, list], num
             item.after_item = wish.after_item
         elif wish.after_errand_id in _ids(known["errands"]):
             item.after_errand_id = wish.after_errand_id
+        item.evidence = Evidence(original=wish.quote, english=wish.quote)  # the caller puts the line here
         items.append(item)
-    return items
+        same = (wish.type, wish.quote.casefold())
+        if same not in seen and quotes.find(wish.quote, said, "user"):
+            keep.append(i)
+            seen.add(same)
+    return _only(items, keep)
+
+
+def _only(items: list[Item], keep: list[int]) -> list[Item]:
+    for i in keep:
+        first = items[i].after_item
+        items[i].after_item = keep.index(first) if first in keep else None
+    return [items[i] for i in keep]
+
+
+def _is_this_errand(item: Item, inp: ReadInput) -> bool:
+    """Her answer about the errand of the call, taken for a second errand."""
+    new, old = item.errand, inp.errand
+    if not (new and old and inp.purpose in HER_CALLS) or new.kind != old.kind:
+        return False
+    if new.contact_id and old.contact_id and new.contact_id != old.contact_id:
+        return False
+    first = next(iter(old.details), None)
+    return first is not None and quotes.same_thing(new.details.get(first, ""), " ".join(old.details.values()))
 
 
 def _ids(rows: list) -> set[int]:
@@ -454,15 +490,17 @@ def _heard_number(inp: ReadInput) -> str | None:
 
 
 def _offer(said, inp: ReadInput, fallback: str) -> OfferSeen | None:
+    """A price or a time counts only if the service said it, not our own agent."""
     kinds = inp.errand_type.commits if inp.errand_type else []
     kind = said.kind or (inp.offer and inp.offer.kind) or (kinds[0] if len(kinds) == 1 else None)
-    if kind not in kinds or (said.amount_rupees or 0) < 0:
+    if kind not in kinds:
         return None
+    priced = quotes.said_amount(said.amount_rupees, inp.turns, "user")
     return OfferSeen(
         kind=kind,
         what=(said.what or fallback)[:300],
-        amount_paise=None if said.amount_rupees is None else round(said.amount_rupees * 100),
-        when_text=said.when_text,
+        amount_paise=round(said.amount_rupees * 100) if priced else None,
+        when_text=said.when_text if quotes.said_when(said.when_text, inp.turns, "user") else None,
         exact_match=said.exact_match,
     )
 
@@ -487,8 +525,9 @@ def _service_reply(inp: ReadInput, said: shapes.SaveServiceReply) -> ServiceRepl
 def _commit_reply(inp: ReadInput, said: shapes.SaveCommitReply, score: dict, lines: _Lines) -> CommitReply:
     reply = CommitReply(result=said.result, answer=said.answer, evidence=lines.evidence(said.result_line))
     asked = inp.offer.amount_paise if inp.offer else None
-    if said.result == "confirmed" and said.amount_rupees is not None and asked is not None:
-        if round(said.amount_rupees * 100) != asked:
+    if said.result == "confirmed" and asked is not None:
+        other_price = quotes.said_amount(said.amount_rupees, inp.turns, "user")
+        if other_price and round(said.amount_rupees * 100) != asked:
             reply.result = "changed"
     if reply.result == "confirmed" and not rules.both(True, score, "commit_confirmed"):
         reply.result = "unclear"
