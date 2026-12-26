@@ -2,7 +2,9 @@
 
 import pytest
 
+from app import clock
 from app.agent import registry
+from app.contracts import Answer
 from tests.agent.phone import USAGE
 
 ANSWERED = USAGE.model_copy(update={"what": "answer"})
@@ -21,3 +23,79 @@ def test_a_message_on_the_page_carries_the_same_warning_as_the_call(world, phone
     text = events(world, "message_for_family")
     assert "Send money" in text
     assert ("Please ring her before acting on it" in text) is warned
+
+
+# ---- forget
+@pytest.mark.parametrize(
+    "source, trust, allowed",
+    [("family", "unverified", False), ("setup", "unverified", False), ("setup", "verified", True)],
+)
+def test_an_unproven_caller_cannot_make_it_forget_what_family_stored(world, source, trust, allowed):
+    memory = world.supply(source=source)
+    item = world.item("forget", True, trust=trust, memory_id=memory)
+    assert (world.refusal("forget", item=item) is None) is allowed
+
+
+@pytest.mark.parametrize("created_by, allowed", [("family", False), ("person", True)])
+def test_an_unproven_caller_cannot_cancel_a_reminder_family_made(world, created_by, allowed):
+    reminder = world.make.row(
+        "reminders", person_id=world.her, text="pill", next_at=clock.now(), created_by=created_by
+    )
+    item = world.item("forget", True, reminder_id=reminder)
+    assert (world.refusal("forget", item=item) is None) is allowed
+
+
+def test_one_protected_thing_protects_the_whole_request(world):
+    reminder = world.make.row(
+        "reminders", person_id=world.her, text="pill", next_at=clock.now(), created_by="family"
+    )
+    noted = world.make.row("memory", person_id=world.her, kind="fact", key="k", value="v", source="setup")
+    world.tx.execute(
+        "update memory set source = 'conversation', source_conversation_id = %s where id = %s",
+        [world.call("inbound", state="ended", result="connected", read_at=clock.now()), noted],
+    )
+    assert world.refusal("forget", item=world.item("forget", True, memory_id=noted, reminder_id=reminder))
+
+
+# ---- remember
+@pytest.mark.parametrize(
+    "key, value, allowed",
+    [
+        ("doctor", "Dr Fake", False),  # family stored a doctor
+        ("Doctor ", "Dr Fake", False),
+        ("where to bring things", "5 Other Road", False),
+        ("new place", "she lives at Hill View", False),
+        ("new place", "flat 4, second floor", False),
+        ("new place", "682 001", False),
+        ("tailor", "98765-43210", False),
+        ("tailor", "likes blue cloth", True),
+        ("passport", "runs out 2027-06-30", True),
+    ],
+)
+def test_a_call_cannot_replace_what_family_stored_or_slip_in_an_address(world, key, value, allowed):
+    world.make.row("memory", person_id=world.her, kind="fact", key="doctor", value="Dr Y", source="family")
+    item = world.memory_item(key, value, phone=True)
+    assert (world.refusal("remember", item=item) is None) is allowed
+
+
+# ---- answers from a search
+@pytest.mark.parametrize(
+    "text, basis, expected, missing",
+    [
+        ("It opens at 9", "facts", "From a web search, not checked: It opens at 9", "general"),
+        ("Ring 98000 11111, it opens at 9", "facts", "it opens at 9", "98000"),
+        ("It opens at 7", "facts", "could not find that out", "7"),
+        ("Usually early", "general", "From a web search, not checked", "general knowledge"),
+    ],
+)
+def test_what_comes_from_a_search_is_never_passed_on_as_a_fact(
+    world, fake_models, text, basis, expected, missing
+):
+    item = world.item(text="When does the library open?")
+    found = ["Library: opens at 9, ring 98000 11111 (http://x)"]
+    world.tx.execute(
+        "update items set data = data || jsonb_build_object('found', %s::text[]) where id = %s", [found, item]
+    )
+    fake_models.script("answer", (Answer(text=text, basis=basis), ANSWERED))
+    prepared = registry.TOOLS["answer"].prepare(world.state(), {"item": item})
+    assert expected in prepared[0].text and missing not in prepared[0].text

@@ -172,7 +172,7 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
         reminders=[
             {**r, "next_at": _local(r["next_at"], now)}
             for r in tx.execute(
-                "select id, text, repeat, next_at, pending_since is not null as due_now,"
+                "select id, text, repeat, next_at, created_by, pending_since is not null as due_now,"
                 " task is not null as has_task from reminders where person_id = %s and active order by id",
                 [person_id],
             )
@@ -589,7 +589,7 @@ def _waiting_items(tx: Tx, person_id: int) -> list[int]:
 def _memory(tx: Tx, person_id: int, today: date) -> list[dict[str, Any]]:
     """`raised`: some errand already answered this due date. `in_progress`: one is open now."""
     rows = tx.execute(
-        "select m.id, m.kind, m.key, m.value, m.data, m.contact_id, m.due_on,"
+        "select m.id, m.kind, m.key, m.value, m.data, m.source, m.contact_id, m.due_on,"
         " exists (select 1 from errands e where e.memory_id = m.id and e.memory_due_on = m.due_on) as raised,"
         " exists (select 1 from errands e where e.memory_id = m.id and e.status = 'open') as in_progress"
         " from memory m where m.person_id = %s and m.active and (m.expires_on is null or m.expires_on >= %s)"
