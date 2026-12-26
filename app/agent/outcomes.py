@@ -3,10 +3,7 @@
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from psycopg.types.json import Jsonb
-
 from app import actions, clock, errand_types
-from app.config import settings
 from app.db import Tx
 from app.state import ErrandFacts
 
@@ -21,13 +18,6 @@ ALERTS = {
     "not_approved": "amber",
     "unreachable": "amber",
 }
-
-
-def acceptable(errand: ErrandFacts) -> bool:
-    """Whether her yes to the newest offer could be acted on at all."""
-    amount = errand.offer_amount_paise
-    commits = errand_types.load()[errand.kind].commits
-    return errand.offer_kind in commits and (amount is None or amount <= settings.max_amount_rs * 100)
 
 
 def work_out(errand: ErrandFacts, giving_up: bool = False) -> str | None:
@@ -51,28 +41,20 @@ def work_out(errand: ErrandFacts, giving_up: bool = False) -> str | None:
         return "refused"
     if errand.fraud != "no":
         return "fraud" if errand.fraud == "yes" else "stopped_unsure"
-    if errand.commitment == "superseded" and errand.offer_id in (None, errand.commitment_offer_id):
-        return "refused"
     if errand.she_said_no:
         return "declined"
     if errand.service_said == "refused":
         return "refused"
-    if errand.offer_id and not acceptable(errand):
-        return "needs_family"
     if errand.needs_details:
         tries = errand.asked_details
         if tries.unanswered >= unanswered or tries.unclear >= MAX_UNCLEAR:
             return "needs_family" if errand.contact_id is None else "not_approved"
         return None
-    if errand.offer_id:
-        tries = errand.asked_offer
-        given_up = tries.unanswered >= unanswered or tries.unclear >= MAX_UNCLEAR
-        return "not_approved" if given_up and not errand.consent else None
-    if errand.service_said == "answer" and not errand.yes_first:
+    if errand.service_said == "answer":
         return "answered"
     tries = errand.asked_service
     if tries.unclear >= MAX_UNCLEAR:
-        return "needs_family" if tries.no_price else "unclear"
+        return "unclear"
     return "unreachable" if tries.unanswered >= unanswered or tries.later >= MAX_LATER else None
 
 
@@ -116,11 +98,7 @@ def _expect_next(tx: Tx, person_id: int, errand: ErrandFacts) -> None:
     if lasts.isdecimal() and 0 < int(lasts) <= 3660:
         today = clock.now().astimezone(ZoneInfo(supply["timezone"])).date()
         due_on = max(supply["due_on"] or today, today) + timedelta(days=int(lasts))
-    paid = {}
-    if errand.offer_amount_paise and not errand.offer_is_limit:
-        paid = {"last_price_rs": f"{errand.offer_amount_paise / 100:.2f}".removesuffix(".00")}
     tx.execute(
-        "update memory set due_on = %s, contact_id = coalesce(contact_id, %s), data = data || %s"
-        " where id = %s",
-        [due_on, errand.contact_id, Jsonb(paid), errand.memory_id],
+        "update memory set due_on = %s, contact_id = coalesce(contact_id, %s) where id = %s",
+        [due_on, errand.contact_id, errand.memory_id],
     )

@@ -61,6 +61,7 @@ create table reminders (
   pending_since timestamptz,  -- fired and not yet heard
   tries int not null default 0 check (tries between 0 and 3),  -- for this firing only
   ends_on date,
+  asked_in bigint,  -- the call where they asked for its task
   task jsonb,  -- null: just remind. Otherwise an ErrandDraft the agent may start when due
   active boolean not null default true,
   created_by text not null check (created_by in ('person','agent','family')),
@@ -81,10 +82,9 @@ create table errands (
   replaces_errand_id bigint unique,  -- cancel-and-restart after a change
   schedules_used int not null default 0 check (schedules_used between 0 and 3),
   searched_at timestamptz,
-  has_personal boolean not null default false,
   started_by text not null check (started_by in ('person','agent','family')),
-  yes_first boolean not null default false,
-  confirmed_at timestamptz, confirmed_evidence jsonb,
+  wants text check (wants in ('order','booking','cancellation','message')),  -- null: they only want to know something
+  confirmed_at timestamptz, asked_in bigint,  -- when, and in which call, they asked for it or said yes to it
   status text not null default 'open' check (status in ('open','closed')),
   outcome text check (outcome in ('done','answered','declined','not_approved','unreachable','refused','unclear','unknown','fraud','stopped_unsure','cancelled','needs_family','not_allowed')),
   answer text,
@@ -106,7 +106,7 @@ create table conversations (  -- one phone call today; one chat session on a lat
   ref uuid not null unique default gen_random_uuid(),
   channel text not null default 'phone' check (channel in ('phone')),
   person_id bigint references people,  -- null: unknown caller
-  errand_id bigint, contact_id bigint, offer_id bigint, commitment_id bigint,
+  errand_id bigint, contact_id bigint, commitment_id bigint,
   item_id bigint, event_id bigint,  -- tell_family: her message, or a red alert
   purpose text not null check (purpose in ('inbound','ask_service','commit','ask_elder','tell_elder','tell_family')),
   other_number text not null,
@@ -127,11 +127,9 @@ create table conversations (  -- one phone call today; one chat session on a lat
   check ((purpose = 'commit') = (commitment_id is not null)),
   check (purpose not in ('ask_service','commit') or (contact_id is not null and errand_id is not null)),
   check (purpose <> 'ask_elder' or errand_id is not null),
-  check (offer_id is null or purpose = 'ask_elder'),
   check (num_nonnulls(item_id, event_id) = (case when purpose = 'tell_family' then 1 else 0 end)),
   check (purpose = 'inbound' or person_id is not null),
   check (state <> 'ended' or result is not null),
-  unique (id, offer_id),
   unique (id, person_id),
   foreign key (errand_id, person_id) references errands (id, person_id),
   foreign key (contact_id, person_id) references contacts (id, person_id)
@@ -146,13 +144,11 @@ create table requests (  -- one normalised thing somebody said or typed, whateve
   person_id bigint not null references people,
   channel text not null check (channel in ('phone','web')),
   from_role text not null check (from_role in ('person','family')),
-  trust text not null check (trust in ('verified','unverified','family')),
   text text not null check (length(text) <= 2000),
   conversation_id bigint unique,
   understood_at timestamptz,
   created_at timestamptz not null default now(),
   check ((channel = 'phone') = (conversation_id is not null)),
-  check ((channel = 'web') = (trust = 'family')),
   unique (id, person_id),
   foreign key (conversation_id, person_id) references conversations (id, person_id)
 );
@@ -184,53 +180,29 @@ create table topics (  -- what one call to her also covers: results, answers and
   foreign key (reminder_id, person_id) references reminders (id, person_id),
   foreign key (item_id, person_id) references items (id, person_id)
 );
-create table offers (  -- never edited; a new price is a new row
+alter table reminders add foreign key (asked_in, person_id) references conversations (id, person_id);
+alter table errands add foreign key (asked_in, person_id) references conversations (id, person_id);
+create table commitments (  -- one thing to order, book, cancel or pass on, and the call where they asked for it
   id bigint generated always as identity primary key,
-  person_id bigint not null, errand_id bigint not null, contact_id bigint not null,
-  conversation_id bigint,  -- null: her own message to pass on
+  person_id bigint not null, errand_id bigint not null, contact_id bigint not null, asked_in bigint not null,
   kind text not null check (kind in ('order','booking','cancellation','message')),
-  what text not null check (length(what) <= 300),
-  amount_paise bigint check (amount_paise >= 0),    -- null: no price was given
-  when_text text,
-  is_limit boolean not null default false,  -- her own terms: amount_paise is the most it may cost, conversation_id the call where she said so
-  created_at timestamptz not null default now(),
-  check (not is_limit or conversation_id is not null),
-  check (kind <> 'order' or amount_paise is not null),  -- an order always has a price
-  unique (id, errand_id, contact_id), unique (id, errand_id),
-  foreign key (errand_id, person_id) references errands (id, person_id),
-  foreign key (contact_id, person_id) references contacts (id, person_id),
-  foreign key (conversation_id, person_id) references conversations (id, person_id)
-);
-alter table conversations add foreign key (offer_id, errand_id) references offers (id, errand_id);
-create table consents (  -- only a real yes: to an offer we asked her about, or to her own limit in the call where she set it
-  id bigint generated always as identity primary key,
-  offer_id bigint not null unique, errand_id bigint not null, contact_id bigint not null, conversation_id bigint not null,
-  shared_fields text[] not null default '{}',
-  evidence jsonb not null, scores jsonb not null,
-  created_at timestamptz not null,  -- when she said yes, from app/clock.py: a yes grows old
-  unique (id, offer_id, errand_id, contact_id),
-  foreign key (offer_id, errand_id, contact_id) references offers (id, errand_id, contact_id),
-  foreign key (conversation_id) references conversations
-);
-create function consent_needs_an_answered_call() returns trigger language plpgsql as $$ begin
-  if not exists (select 1 from conversations c join offers o on o.id = new.offer_id
-      where c.id = new.conversation_id and c.state = 'ended' and c.result = 'connected'
-        and (c.offer_id = o.id or (o.is_limit and o.conversation_id = c.id and c.purpose in ('inbound','ask_elder','tell_elder')))) then
-    raise exception 'consent needs a call with her about this offer that was answered and has ended';
-  end if;
-  return new;
-end $$;
-create trigger consents_answered before insert on consents for each row execute function consent_needs_an_answered_call();
-create table commitments (
-  id bigint generated always as identity primary key,
-  consent_id bigint not null unique, offer_id bigint not null, errand_id bigint not null, contact_id bigint not null,
-  status text not null default 'placing' check (status in ('placing','confirmed','refused','superseded','not_placed','unknown')),
+  status text not null default 'placing' check (status in ('placing','confirmed','refused','not_placed','unknown')),
   amount_paise bigint check (amount_paise >= 0), when_text text,  -- what they really confirmed
   evidence jsonb,
   created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
   unique (id, errand_id, contact_id),
-  foreign key (consent_id, offer_id, errand_id, contact_id) references consents (id, offer_id, errand_id, contact_id)
+  foreign key (errand_id, person_id) references errands (id, person_id),
+  foreign key (contact_id, person_id) references contacts (id, person_id),
+  foreign key (asked_in, person_id) references conversations (id, person_id)
 );
+create function commitment_needs_their_word() returns trigger language plpgsql as $$ begin
+  if not exists (select 1 from conversations where id = new.asked_in and state = 'ended' and result = 'connected'
+      and purpose in ('inbound','ask_elder','tell_elder')) then
+    raise exception 'nothing is ordered without a finished call in which the person asked for it';
+  end if;
+  return new;
+end $$;
+create trigger commitments_asked before insert on commitments for each row execute function commitment_needs_their_word();
 create unique index commitments_one_live on commitments (errand_id) where status in ('placing','confirmed','unknown');
 alter table conversations add foreign key (commitment_id, errand_id, contact_id) references commitments (id, errand_id, contact_id);
 create table wakeups (
@@ -299,8 +271,6 @@ create table events (  -- append-only history; amber and red are alerts on the f
 );
 alter table conversations add foreign key (event_id, person_id) references events (id, person_id);
 create function no_change() returns trigger language plpgsql as $$ begin raise exception '% rows cannot be changed', tg_table_name; end $$;
-create trigger offers_fixed before update or delete on offers for each row execute function no_change();
-create trigger consents_fixed before update or delete on consents for each row execute function no_change();
 create trigger events_fixed before update or delete on events for each row execute function no_change();
 create table switches (name text primary key, is_on boolean not null default false);
 insert into switches (name) values ('pause_everything');

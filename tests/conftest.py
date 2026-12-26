@@ -103,9 +103,7 @@ class Make:
 
     def item(self, person_id: int, type: str = "errand", **columns) -> int:
         """An item of its own family web request."""
-        request = self.row(
-            "requests", person_id=person_id, channel="web", from_role="family", trust="family", text="t"
-        )
+        request = self.row("requests", person_id=person_id, channel="web", from_role="family", text="t")
         return self.row(
             "items", **{"request_id": request, "person_id": person_id, "type": type, "data": {}} | columns
         )
@@ -117,25 +115,11 @@ class Make:
         return self.row("conversations", person_id=person_id, purpose=purpose, **defaults | columns)
 
     def commitment(self, errand_id: int, contact_id: int, status: str = "placing") -> int:
-        """An offer, her yes to it, and the commitment. Add its call with make.commit_call."""
-        person = self.tx.execute("select person_id from errands where id = %s", [errand_id]).fetchone()[
-            "person_id"
-        ]
-        ids = {"errand_id": errand_id, "contact_id": contact_id}
-        offer = self.row("offers", person_id=person, **ids, kind="order", what="x", amount_paise=48000)
-        asked = self.conversation(
-            person, "ask_elder", errand_id=errand_id, offer_id=offer, state="ended", result="connected"
-        )
-        consent = self.row(
-            "consents",
-            **ids,
-            offer_id=offer,
-            conversation_id=asked,
-            evidence={},
-            scores={},
-            created_at=clock.now(),
-        )
-        return self.row("commitments", **ids, consent_id=consent, offer_id=offer, status=status)
+        """An order they asked for in a call of its own. Add its call with make.commit_call."""
+        person = self.tx.execute("select person_id from errands where id = %s", [errand_id]).fetchone()
+        asked = self.conversation(person["person_id"], "inbound", state="ended", result="connected")
+        ids = {"errand_id": errand_id, "contact_id": contact_id, "asked_in": asked}
+        return self.row("commitments", **person, **ids, kind="order", status=status)
 
     def commit_call(self, commitment_id: int, **columns) -> int:
         row = self.tx.execute(

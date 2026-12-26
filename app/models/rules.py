@@ -5,8 +5,6 @@
 import tomllib
 from pathlib import Path
 
-from app.contracts import ConsentRead
-
 PROMPTS = Path(__file__).parent.parent.parent / "prompts"
 JUDGE = tomllib.loads((PROMPTS / "judge.toml").read_text())
 AT = JUDGE["thresholds"]
@@ -29,20 +27,3 @@ def emergency(said: bool, score: float) -> bool:
 
 def both(said: bool, scores: dict[str, float], name: str) -> bool:
     return bool(said) and scores.get(name, 0) >= AT[name]
-
-
-def consent(said: dict, scores: dict[str, float], evidence_ok: bool) -> ConsentRead:
-    not_withdrawn = not said["withdrawn"] and scores.get("withdrawn", 1) < AT["withdrawn"]
-    if said["answer"] == "yes" and evidence_ok and not_withdrawn and both(True, scores, "consent_yes"):
-        answer = "yes"
-    elif said["answer"] == "no" and scores.get("consent_yes", 1) < AT["consent_no"]:
-        answer = "no"
-    else:
-        answer = "unclear"
-    return ConsentRead(
-        answer=answer,
-        offer_stated_first=both(said["offer_stated_first"], scores, "offer_stated"),
-        sharing_stated=both(said["sharing_stated"], scores, "sharing_stated"),
-        not_withdrawn=not_withdrawn,
-        scores=scores,
-    )

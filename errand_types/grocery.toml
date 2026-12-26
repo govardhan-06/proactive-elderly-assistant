@@ -1,10 +1,10 @@
 use_when = "The person wants groceries, milk, vegetables or other goods from a shop."
 find_out = ["which items are available", "total price", "delivery day and time"]
-share_before_yes = ["items"]
-share_after_yes = ["person_name", "address"]
+share_always = ["items"]
+share_to_place = ["person_name", "address"]
 commits = ["order"]
 guidance = [
-  "Say every missing, changed or added item in the offer. The person decides.",
+  "If something is missing or would be replaced, place nothing and note what they have.",
   "Payment is on delivery or by family. Never pay in advance.",
 ]
 

@@ -1,7 +1,7 @@
 import pytest
 
 from app import clock, results, tasks
-from app.contracts import ConsentRead, ConversationResult, Evidence, OfferSeen, Reading, Safety, Turn
+from app.contracts import ConversationResult, Evidence, Reading, Safety, Turn
 
 SAID = Evidence(original="അതെ", english="Yes")
 
@@ -10,16 +10,7 @@ def reading(**columns) -> Reading:
     """A harmless call with the right person, plus what the test says."""
     fraud, emergency = columns.pop("fraud", "no"), columns.pop("emergency", False)
     safety = Safety(fraud=fraud, emergency=emergency, evidence=SAID)
-    return Reading(**{"safety": safety, "identity_confirmed": True, "key_lines": [SAID]} | columns)
-
-
-def yes(**columns) -> ConsentRead:
-    good = {"answer": "yes", "offer_stated_first": True, "sharing_stated": True, "not_withdrawn": True}
-    return ConsentRead(**good | {"evidence": SAID, "scores": {"prism": 0.95}} | columns)
-
-
-def order(**columns) -> OfferSeen:
-    return OfferSeen(**{"kind": "order", "what": "10 strips", "amount_paise": 48000} | columns)
+    return Reading(**{"safety": safety, "key_lines": [SAID]} | columns)
 
 
 class Desk:
@@ -38,6 +29,7 @@ class Desk:
             kind="refill",
             contact_id=self.shop,
             confirmed_at=clock.now(),
+            wants="order",
             details={"medicine": "Amlodipine", "strength": "5 mg", "quantity": "2 strips"},
         )
         self.tries = 0
@@ -52,12 +44,6 @@ class Desk:
         return self.tx.execute(
             "select * from events where kind = any(%s) order by id", [list(kinds)]
         ).fetchall()
-
-    def offer(self, **columns) -> int:
-        ids = {"person_id": self.her, "errand_id": self.errand, "contact_id": self.shop}
-        return self.make.row(
-            "offers", **ids | {"kind": "order", "what": "x", "amount_paise": 48000} | columns
-        )
 
     def call(self, purpose="tell_elder", *, result="connected", **columns) -> int:
         """A call that has just ended, as delivery leaves it."""

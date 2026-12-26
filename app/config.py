@@ -19,12 +19,7 @@ class Settings(BaseSettings):
 
     dial_mode: Literal["fake", "test_phones", "open"] = "fake"
     test_phones: str = ""  # comma-separated; kept as +91 numbers
-    max_calls_per_person_per_day: int = 30
-    max_calls_per_errand: int = 10  # the last one is kept for telling her
-    max_spend_rs_per_person_per_day: int = 300
     max_spend_rs_per_day: int = 300  # all people together
-    max_amount_rs: int = 20000
-    max_unprompted_per_day: int = 2  # per person
     call_hours: str = "08:00-21:00"  # in the person's timezone
     clock_offset_hours: float = 0
 

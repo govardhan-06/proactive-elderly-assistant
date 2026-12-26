@@ -3,7 +3,6 @@
 from typing import Any, Literal
 
 from app import actions
-from app.agent import outcomes
 from app.agent.outcomes import MAX_LATER, MAX_UNANSWERED, MAX_UNCLEAR
 from app.agent.tools.base import Choice, Rule, Tool, Wait, close_item, her_number, queue_call
 from app.agent.tools.errands import needs_search
@@ -12,30 +11,20 @@ from app.contracts import Verdict
 from app.db import Tx
 from app.state import RETRY_GAP, ErrandFacts, State, Tries
 
-NextCall = Literal["details", "offer", "service", "commit"]
+NextCall = Literal["details", "service", "commit"]
 
 
 def next_call(errand: ErrandFacts) -> NextCall | None:
     """The one call that would move this errand forward, whether or not it may be made right now."""
     if errand.outcome or errand.talking or errand.fraud != "no" or errand.she_said_no:
         return None
-    if errand.commitment and not (
-        (errand.commitment == "superseded" and errand.offer_id != errand.commitment_offer_id)
-        or (errand.commitment == "placing" and errand.offer_id == errand.commitment_offer_id)
-    ):
-        return None
     if errand.needs_details:
         return "details" if _again(errand.asked_details) and not needs_search(errand) else None
-    if errand.yes_first and errand.contact_is_new:  # find out who they are before the message
+    if errand.wants is None:
         return "service" if _again(errand.asked_service) else None
-    if errand.offer_id is None:
-        return "service" if _again(errand.asked_service) and not errand.yes_first else None
-    first_time = errand.contact_is_new and not (errand.offer_is_limit and errand.contact_trusted)
-    if first_time or not outcomes.acceptable(errand):
+    if errand.commitment not in (None, "placing") or errand.commit_unsure:
         return None
-    if not errand.consent:
-        return "offer" if _again(errand.asked_offer) else None
-    return "commit" if not errand.commit_unsure and errand.commit_failed < MAX_UNANSWERED else None
+    return "commit" if errand.commit_failed < MAX_UNANSWERED else None
 
 
 def changing(state: State) -> set[int]:
@@ -71,10 +60,8 @@ def _news(state: State) -> list[str]:
 def _ask_rule(state: State) -> Rule:
     rule = Rule()
     for errand in state.errands:
-        about = next_call(errand)
-        if about in ("details", "offer"):
-            arguments = {"errand": errand.id, "about": about}
-            _ring(rule, state, errand, errand.may_ring_her, arguments, *_news(state))
+        if next_call(errand) == "details":
+            _ring(rule, state, errand, errand.may_ring_her, {"errand": errand.id}, *_news(state))
     return rule
 
 
@@ -86,7 +73,6 @@ def _ask(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
         "ask_elder",
         her_number(tx, state),
         errand_id=errand.id,
-        offer_id=errand.offer_id if arguments["about"] == "offer" else None,
         unprompted=errand.unprompted,
     )
     cover(tx, call)
@@ -113,18 +99,18 @@ def _commit_rule(state: State) -> Rule:
     rule = Rule()
     for errand in state.errands:
         if next_call(errand) == "commit":
-            _ring(rule, state, errand, errand.may_ring_service, {"offer": errand.offer_id})
+            _ring(rule, state, errand, errand.may_ring_service, {"errand": errand.id})
     return rule
 
 
 def _commit(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
-    errand = next(e for e in state.errands if e.offer_id == arguments["offer"])
+    errand = state.errand(arguments["errand"])
     commitment_id = errand.commitment_id
     if errand.commitment != "placing":
         commitment_id = tx.execute(
-            "insert into commitments (consent_id, offer_id, errand_id, contact_id)"
-            " select id, offer_id, errand_id, contact_id from consents where offer_id = %s returning id",
-            [errand.offer_id],
+            "insert into commitments (person_id, errand_id, contact_id, asked_in, kind)"
+            " select person_id, id, contact_id, asked_in, wants from errands where id = %s returning id",
+            [errand.id],
         ).fetchone()["id"]
     _ring_service(tx, state, errand, "commit", commitment_id=commitment_id)
 
@@ -132,12 +118,13 @@ def _commit(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
 def _tell_rule(state: State) -> Rule:
     rule = Rule()
     if _ask_rule(state).choices:
-        return rule  # that call tells her everything too, and she is rung once
-    news = [
-        f"{u.kind}:{u.id}" for u in state.untold if not u.told and not u.talking and u.tries < MAX_UNANSWERED
-    ]
-    if news:
-        rule.ring(state.may_ring_her, {}, *news)
+        return rule  # that call tells them everything too, and they are rung once
+    # "move my visit and tell the driver": they hear about both in one call
+    going_on = {f"errand:{e.after_errand_id}" for e in state.errands if e.after_errand_id and not e.outcome}
+    news = _news(state)
+    if now := [thing for thing in news if thing not in going_on]:
+        rule.ring(state.may_ring_her, {}, *now)
+    rule.waits += [Wait(thing, None) for thing in news if thing in going_on]
     return rule
 
 
@@ -164,8 +151,7 @@ def _family_rule(state: State) -> Rule:
 def _tell_family(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
     item_id = arguments["item"]
     if state.may_ring_family.status == "never":
-        trust = state.item_facts[item_id].trust
-        text = family_message(state.person_name, state.item(item_id).text, trust)
+        text = family_message(state.person_name, state.item(item_id).text)
         actions.record_event(tx, state.person_id, "message_for_family", text, level="amber")
         return close_item(tx, item_id)
     number = tx.execute("select family_phone from people where id = %s", [state.person_id]).fetchone()
@@ -175,8 +161,8 @@ def _tell_family(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> Non
 TOOLS = [
     Tool(
         name="ask_elder",
-        description="Ring the person about one errand. details: check or complete what they want. offer: tell"
-        " them what the service offers and ask for their yes or no. The same call tells them any other news.",
+        description="Ring the person for the one thing an errand cannot go on without. The same call"
+        " tells them any other news.",
         risk="free",
         rule=_ask_rule,
         run=_ask,
@@ -190,7 +176,7 @@ TOOLS = [
     ),
     Tool(
         name="commit",
-        description="Ring the service to order, book, cancel or pass on exactly what the person said yes to.",
+        description="Ring the service to order, book, cancel or pass on what the person asked for.",
         risk="commits",
         rule=_commit_rule,
         run=_commit,

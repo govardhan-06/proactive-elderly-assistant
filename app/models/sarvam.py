@@ -24,7 +24,6 @@ from app.contracts import (
     Item,
     MemoryDraft,
     ModelUnavailable,
-    OfferSeen,
     Reading,
     ReadInput,
     ReminderDraft,
@@ -33,7 +32,6 @@ from app.contracts import (
     ToolOffer,
     Turn,
     Usage,
-    YesUpTo,
 )
 from app.models import quotes, rules, shapes
 from app.models.client import add_usage
@@ -66,12 +64,8 @@ class SarvamModels:
 
         said = [Turn(role="user", original=text)]
         items = _items(saved.items, said, state.now, known, number_is_there)
-        for item in items:  # only a call can hold her yes to "Shall I call them?"
+        for item in items:
             item.evidence = None
-            if item.errand:
-                item.errand.yes_up_to = None
-            if item.errand:
-                item.errand.confirmed = False
         return items or [Item(type="unsupported", text=text[:300])], [usage]
 
     def read(self, inp: ReadInput) -> Reading:
@@ -115,73 +109,43 @@ class SarvamModels:
         return reading
 
     def _wishes(self, inp: ReadInput, text: str) -> tuple[list[Item], list[Usage]]:
-        """What she asked for in a call. Her yes to being called about it needs both models."""
-        known = _her_records(inp)
+        """What they asked for in a call."""
         system = _prompt("understand", _types(inp.errand_type)) + "\n\n" + _prompt("understand_call")
         saved, used = self.client.fill("understand", system, text, shapes.SaveWishes)
+        known = _her_records(inp)
         items = _items(saved.items, inp.turns, inp.now, known, lambda n: n == _heard_number(inp))[:6]
-        usage = [used]
-        lines = _Lines(inp.turns, self.client, usage)
-        if not items:
-            return [], usage
-        questions = {}
-        for i, item in enumerate(items):
-            questions[f"wish_new:{i}"] = _noul(JUDGE["questions"]["wish_new"], wish=_plain(item.text))
-            questions[f"wish_confirmed:{i}"] = _noul(
-                JUDGE["questions"]["wish_confirmed"], wish=_plain(item.text)
-            )
-            if item.errand and item.errand.yes_up_to:
-                questions[f"go_ahead:{i}"] = _noul(JUDGE["questions"]["go_ahead"], wish=_plain(item.text))
-        scores, used = self.client.judge(text, questions)
-        for i, item in enumerate(items):
-            if item.errand and item.errand.yes_up_to:
-                item.errand.yes_up_to = _settle(item.errand.yes_up_to, scores[f"go_ahead:{i}"], lines)
-            if item.errand and item.errand.yes_up_to:
-                item.errand.confirmed = True
-            elif item.errand and (
-                item.evidence is None or scores[f"wish_confirmed:{i}"] < rules.AT["wish_confirmed"]
-            ):
-                item.errand.confirmed = False
-        new = _only(items, [
-            i for i, item in enumerate(items)
-            # when she rings us there is no errand of this call that it could be confused with
-            if inp.purpose == "inbound"
-            or (scores[f"wish_new:{i}"] >= rules.AT["wish_new"] and not _is_this_errand(item, inp))
-        ])  # fmt: skip
-        return new, [*usage, used]
+        if not items or inp.purpose == "inbound":  # there is no errand of the call it could be confused with
+            return items, [used]
+        questions = {
+            str(i): _noul(JUDGE["questions"]["wish_new"], wish=_plain(item.text))
+            for i, item in enumerate(items)
+        }
+        scores, judged = self.client.judge(text, questions)
+        new = [
+            i
+            for i, item in enumerate(items)
+            if scores[str(i)] >= rules.AT["wish_new"] and not _is_this_errand(item, inp)
+        ]
+        return _only(items, new), [used, judged]
 
     def _call_with_her(self, reading, inp, said, score, items, lines) -> None:
-        reading.identity_confirmed = rules.both(said.identity_confirmed, score, "identity")
-        reading.handed_over = said.handed_over or score["handed_over"] >= rules.AT["handed_over"]
-        if inp.offer and inp.purpose == "ask_elder":
-            items = _only(
-                items, [i for i, w in enumerate(items) if not _is_her_yes(w, inp, said.answer_line)]
-            )
+        reading.wrong_person = said.wrong_person
         for item in items:
             item.evidence = lines.evidence(quotes.find(item.evidence.original, inp.turns, "user"))
-        if inp.purpose == "inbound" or (reading.identity_confirmed and not reading.handed_over):
-            reading.items = items
+        reading.items = items
         if inp.purpose in HER_CALLS:  # one call can carry a question and news
-            reading.heard = said.heard and reading.identity_confirmed and not reading.handed_over
-        if inp.purpose == "tell_elder":
+            reading.heard = said.heard and not said.wrong_person
             reading.reaction = said.reaction
         if inp.purpose != "ask_elder":
             return
-        if inp.offer:
-            evidence = lines.evidence(said.answer_line, role="user")
-            reading.consent = rules.consent(said.model_dump(), score, evidence_ok=evidence is not None)
-            reading.consent.evidence = evidence
-            return
-        reading.reaction = said.reaction
-        her_yes = lines.evidence(said.answer_line, role="user")
-        reading.details_confirmed = her_yes is not None and rules.both(
-            said.may_we_ring_them == "yes", score, "details_confirmed"
+        yes = lines.evidence(said.answer_line, role="user")
+        reading.details_confirmed = yes is not None and rules.both(
+            said.go_ahead == "yes", score, "details_confirmed"
         )
         if reading.details_confirmed:
-            reading.key_lines = [her_yes]
-        if limit := _yes_up_to(said.go_ahead, inp.errand_type, inp.turns):
-            reading.yes_up_to = _settle(limit, score["go_ahead"], lines)
-            reading.details_confirmed = reading.details_confirmed or reading.yes_up_to is not None
+            reading.key_lines = [yes]
+        elif said.go_ahead == "no":
+            reading.reaction = "no"
         fields = {field.name for field in inp.errand_type.fields} if inp.errand_type else set()
         reading.details = {name: value for name, value in said.details.items() if name in fields and value}
         if said.contact_name:
@@ -291,14 +255,7 @@ def _call(inp: ReadInput) -> str:
         about.append(
             "Fields of this errand: " + "; ".join(f"{f.name} = {f.ask}" for f in inp.errand_type.fields)
         )
-        about.append("Kinds of offer possible: " + ", ".join(inp.errand_type.commits))
         about.append("Rules: " + " ".join(inp.errand_type.guidance))
-    if inp.offer:
-        price = "no price" if inp.offer.amount_paise is None else f"{inp.offer.amount_paise / 100:g} rupees"
-        if inp.offer.is_limit:
-            price += " at the most (their limit, not a price: any total up to it is what they agreed to)"
-        about.append(f"The offer: {_plain(inp.offer.what)}, {price}")
-        about.append("Shared after a yes: " + (", ".join(inp.share_fields) or "nothing"))
     if inp.person_name and inp.purpose in (*HER_CALLS, "inbound"):
         about += _known(_her_records(inp))
     lines = []
@@ -313,7 +270,7 @@ def _shape(inp: ReadInput, her_call: bool) -> type[shapes.Call]:
     if inp.purpose == "inbound":
         return shapes.SaveHerCall if her_call else shapes.SaveUnknownCaller
     if inp.purpose == "ask_elder":
-        return shapes.SaveOfferAnswer if inp.offer else shapes.SaveErrandDetails
+        return shapes.SaveErrandDetails
     return {
         "tell_elder": shapes.SaveTold,
         "tell_family": shapes.SaveFamilyCall,
@@ -323,17 +280,9 @@ def _shape(inp: ReadInput, her_call: bool) -> type[shapes.Call]:
 
 
 def _questions(inp: ReadInput, her_call: bool) -> dict[str, dict]:
-    wanted = ["fraud", "emergency", *(["identity", "handed_over"] if her_call else ["orders"])]
-    if inp.purpose == "ask_elder":
-        wanted += (
-            ["consent_yes", "offer_stated", "sharing_stated", "withdrawn"]
-            if inp.offer
-            else ["details_confirmed", "go_ahead"]
-        )
-    if inp.purpose == "commit":
-        wanted += ["commit_confirmed"]
-    goal = _plain(inp.errand.goal) if inp.errand else "this errand"
-    return {name: _noul(JUDGE["questions"][name], wish=goal) for name in wanted}
+    wanted = ["fraud", "emergency", *([] if her_call else ["orders"])]
+    wanted += {"ask_elder": ["details_confirmed"], "commit": ["commit_confirmed"]}.get(inp.purpose, [])
+    return {name: _noul(JUDGE["questions"][name]) for name in wanted}
 
 
 def _noul(question: dict[str, str], **about: str) -> dict[str, Any]:
@@ -378,9 +327,6 @@ def _items(
                 item.errand = _errand(
                     wish.errand or shapes.ErrandWish(kind="general", goal=wish.text), known, number_ok
                 )
-                item.errand.yes_up_to = _yes_up_to(
-                    wish.errand and wish.errand.go_ahead, item.errand.kind, said
-                )
             elif wish.type == "reminder":
                 item.reminder = _reminder(wish.reminder, now, known, number_ok)
             elif wish.type == "remember":
@@ -423,19 +369,6 @@ def _is_this_errand(item: Item, inp: ReadInput) -> bool:
     return first is not None and quotes.same_thing(new.details.get(first, ""), " ".join(old.details.values()))
 
 
-def _is_her_yes(item: Item, inp: ReadInput, line: int | None) -> bool:
-    """Her yes to the offer, taken for a wish: for the same contact, and quoting that line and nothing more.
-    When only part of the line is quoted ("and one more litre of milk") it stays a wish."""
-    new, old = item.errand, inp.errand
-    if not (new and old) or line is None or not 1 <= line <= len(inp.turns):
-        return False
-    same_contact = new.contact_id == old.contact_id and (
-        new.contact_id or new.contact_name == old.contact_name
-    )
-    turn = inp.turns[line - 1]
-    return bool(same_contact) and quotes.is_whole(item.evidence.original, turn)
-
-
 def _ids(rows: list) -> set[int]:
     return {row["id"] if isinstance(row, dict) else row.id for row in rows}
 
@@ -447,6 +380,8 @@ def _errand(wish: shapes.ErrandWish, known: dict[str, list], number_ok) -> Erran
     details = {name: value for name, value in wish.details.items() if name in fields and value}
     if kind.kind == "general":
         details.setdefault("request", wish.goal)
+    if wish.condition:
+        details["condition"] = wish.condition[:200]
     contact_id = wish.contact_id if wish.contact_id in _ids(known["contacts"]) else None
     number = None if contact_id else _number(wish.contact_phone)
     return ErrandDraft(
@@ -456,46 +391,9 @@ def _errand(wish: shapes.ErrandWish, known: dict[str, list], number_ok) -> Erran
         contact_id=contact_id,
         contact_name=None if contact_id else wish.contact_name,
         contact_phone=number if number and number_ok(number) else None,
-        message=wish.message,
-        has_personal=wish.has_personal,
-        confirmed=wish.confirmed,
+        wants=None if wish.wants == "question" else wish.wants,
         allowed=not wish.forbidden,
     )
-
-
-def _yes_up_to(
-    said: shapes.GoAhead | None, kind: ErrandType | str | None, turns: list[Turn]
-) -> YesUpTo | None:
-    """Her yes to going ahead within a limit, before the second model is asked. The limit must have been said:
-    without it an order has no yes, and a time nobody said would make her yes wider than it was."""
-    kind = errand_types.load().get(kind) if isinstance(kind, str) else kind
-    line = quotes.find(said.quote, turns, "user") if said else None
-    if line is None or kind is None:
-        return None
-    kinds = [k for k in kind.commits if k != "message"]
-    commit = said.kind if said.kind in kinds else kinds[0] if len(kinds) == 1 else None
-    priced = any(quotes.said_amount(said.max_rupees, turns, role) for role in ("agent", "user"))
-    timed = not said.when_text or any(
-        quotes.said_when(said.when_text, turns, role) for role in ("agent", "user")
-    )
-    if commit is None or not timed or (said.max_rupees is not None and not priced):
-        return None
-    if said.max_rupees is None and (commit == "order" or not said.when_text):
-        return None
-    return YesUpTo(
-        kind=commit,
-        amount_paise=round(said.max_rupees * 100) if priced else None,
-        when_text=said.when_text and said.when_text[:200],
-        evidence=Evidence(original=str(line), english=""),
-    )
-
-
-def _settle(limit: YesUpTo, score: float, lines: _Lines) -> YesUpTo | None:
-    """Kept only if the second model agrees. Puts her own line where _yes_up_to left its number."""
-    if score < rules.AT["go_ahead"]:
-        return None
-    her_line = lines.evidence(int(limit.evidence.original), role="user")
-    return limit.model_copy(update={"evidence": her_line, "scores": {"go_ahead": score}})
 
 
 def _reminder(wish: shapes.ReminderWish, now: datetime, known: dict[str, list], number_ok) -> ReminderDraft:
@@ -570,21 +468,6 @@ def _said_time(said, inp: ReadInput) -> str | None:
     return said.when_text if quotes.said_when(said.when_text, inp.turns, "user") else None
 
 
-def _offer(said, inp: ReadInput, fallback: str) -> OfferSeen | None:
-    """A price or a time counts only if the service said it, not our own agent."""
-    kinds = inp.errand_type.commits if inp.errand_type else []
-    kind = said.kind or (inp.offer and inp.offer.kind) or (kinds[0] if len(kinds) == 1 else None)
-    if kind not in kinds:
-        return None
-    return OfferSeen(
-        kind=kind,
-        what=(said.what or fallback)[:300],
-        amount_paise=_said_price(said, inp),
-        when_text=_said_time(said, inp),
-        exact_match=said.exact_match,
-    )
-
-
 def _service_reply(inp: ReadInput, said: shapes.SaveServiceReply) -> ServiceReply:
     reply = ServiceReply(result=said.result, answer=said.answer)
     if said.result == "call_later" and said.call_later_at:
@@ -592,36 +475,18 @@ def _service_reply(inp: ReadInput, said: shapes.SaveServiceReply) -> ServiceRepl
             reply.call_later_at = _local(said.call_later_at, inp.now)
         except ValueError:
             pass  # no usable time: the agent picks one
-    if said.result != "offer":
-        return reply
-    if inp.errand_type and inp.errand_type.exact_match and not said.exact_match:
-        return ServiceReply(result="refused", answer=said.answer or said.what)
-    reply.offer = _offer(said, inp, inp.errand.goal if inp.errand else "")
-    if reply.offer is None or (reply.offer.kind == "order" and reply.offer.amount_paise is None):
-        reply.result = "unclear"
     return reply
 
 
 def _commit_reply(inp: ReadInput, said: shapes.SaveCommitReply, score: dict, lines: _Lines) -> CommitReply:
-    reply = CommitReply(result=said.result, answer=said.answer, evidence=lines.evidence(said.result_line))
-    asked = inp.offer.amount_paise if inp.offer else None
-    if said.result == "confirmed" and asked is not None:
-        price = _said_price(said, inp)
-        if price is not None and (price > asked if inp.offer.is_limit else price != asked):
-            reply.result = "changed"
-        elif price is None and inp.offer.is_limit:
-            reply.result = "unclear"  # nobody can tell whether it stayed within her limit
-    if reply.result == "confirmed" and not rules.both(True, score, "commit_confirmed"):
-        reply.result = "unclear"
+    """A price or a time counts only if the service said it, not our own agent."""
+    price, when = _said_price(said, inp), _said_time(said, inp)
+    reply = CommitReply(result=said.result, evidence=lines.evidence(said.result_line))
     if reply.result == "confirmed":
-        reply.amount_paise = _said_price(said, inp)
-        reply.when_text = _said_time(said, inp)
-    if reply.result == "changed":
-        reply.new_offer = _offer(said, inp, inp.offer.what if inp.offer else "")
-        if reply.new_offer is None or (
-            reply.new_offer.kind == "order" and reply.new_offer.amount_paise is None
-        ):
-            reply.result, reply.new_offer = "unclear", None
-        elif inp.errand_type and inp.errand_type.exact_match and not said.exact_match:
-            reply.result, reply.new_offer = "refused", None
+        if not rules.both(True, score, "commit_confirmed"):
+            reply.result = "unclear"
+        reply.amount_paise, reply.when_text = price, when
+    elif reply.result != "unclear":
+        cost = f"{price / 100:g} rupees" if price is not None else None
+        reply.answer = ", ".join(filter(None, [said.what, cost, when])) or None
     return reply

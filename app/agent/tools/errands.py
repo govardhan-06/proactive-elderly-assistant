@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from app import actions, clock, errand_types, fakes
 from app.agent import outcomes
 from app.agent.tools.base import Choice, Rule, Tool, Wait, close_item, number_of
-from app.agent.wording import mentions, request_text, without
+from app.agent.wording import without
 from app.contracts import ErrandDraft, FinderUnavailable, Found
 from app.db import Tx
 from app.numbers import BadNumber, normal_number
@@ -42,7 +42,6 @@ def _start_rule(state: State) -> Rule:
             and not memory["raised"]
             and not memory["in_progress"]
             and not _busy(state, memory["contact_id"])
-            and state.unprompted_left > 0
         ):
             orders = [t for t in errand_types.load().values() if "order" in t.commits]
             fitting = [t for t in orders if memory["data"].get(t.fields[0].name)]  # what is stored names it
@@ -79,7 +78,7 @@ def _start(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
     if source == "memory":
         memory = next(m for m in state.memory if m["id"] == int(id_))
         goal = f"Get more: {memory['key']}, {memory['value']}"[:300]
-        draft = ErrandDraft(kind=arguments["kind"], goal=goal)
+        draft = ErrandDraft(kind=arguments["kind"], goal=goal, wants="order")
         open_errand(tx, state, draft, "agent", memory=memory)
     elif source == "item":
         open_item(tx, state, int(id_))
@@ -90,9 +89,8 @@ def _start(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
 def open_item(tx: Tx, state: State, item_id: int, **options: Any) -> None:
     facts = state.item_facts[item_id]
     draft = state.item(item_id).errand
-    errand_id = open_errand(
-        tx, state, draft, facts.from_role, item_id=item_id, after=facts.after_errand_id, **options
-    )
+    options |= {"after": facts.after_errand_id, "asked_in": facts.conversation_id}
+    errand_id = open_errand(tx, state, draft, facts.from_role, item_id=item_id, **options)
     tx.execute(
         "update items set after_errand_id = %s where after_item_id = %s and status = 'open'",
         [errand_id, item_id],
@@ -103,9 +101,10 @@ def open_item(tx: Tx, state: State, item_id: int, **options: Any) -> None:
 def open_reminder(tx: Tx, state: State, **options: Any) -> None:
     draft = ErrandDraft.model_validate(state.due_task)
     reminder = tx.execute(
-        "select created_by from reminders where id = %s", [state.due_reminder_id]
+        "select created_by, asked_in from reminders where id = %s", [state.due_reminder_id]
     ).fetchone()
-    open_errand(tx, state, draft, reminder["created_by"], reminder_id=state.due_reminder_id, **options)
+    options |= {"reminder_id": state.due_reminder_id, "asked_in": reminder["asked_in"]}
+    open_errand(tx, state, draft, reminder["created_by"], **options)
     end_reminder(tx, state.due_reminder_id)
 
 
@@ -126,8 +125,10 @@ def open_errand(
     item_id: int | None = None,
     reminder_id: int | None = None,
     after: int | None = None,
+    asked_in: int | None = None,
     outcome: str | None = None,
 ) -> int:
+    """asked_in: the call where the person asked for it. Without one they are asked once."""
     errand_type = errand_types.load().get(draft.kind)
     fields = [field.name for field in errand_type.fields] if errand_type else []
     given = {k: v for k, v in draft.details.items() if k in fields and v}
@@ -139,32 +140,19 @@ def open_errand(
     if given:  # "Mednol 10 mg" is not her usual 5 mg: then she is asked
         stored = _words(" ".join(usual.values()))
         usual = usual if _words(given.get(fields[0])) <= stored else {}
-    details = usual | given
+    defaults = {f.name: f.default for f in errand_type.fields if f.default} if errand_type else {}
+    details = defaults | usual | given
+    if draft.details.get("condition"):
+        details["condition"] = draft.details["condition"]
     contact_id = _known_contact(state, draft)
     if contact_id is None and draft.contact_phone:
         contact_id = _add_contact(tx, state, draft, started_by)
-    she_named_it = contact_id is not None
     if contact_id is None and memory and not _busy(state, memory["contact_id"]):
         contact_id = memory["contact_id"]
     if contact_id is None and draft.contact_name:
         details["contact_name"] = draft.contact_name
     if after:
         details["earlier_result"] = _result(errand_view(tx, after))
-    contact = tx.execute("select used_at, source from contacts where id = %s", [contact_id]).fetchone()
-    trusted = contact and (contact["used_at"] or contact["source"] in ("setup", "family"))
-    message = bool(errand_type) and "message" in errand_type.commits
-    # only a free message can carry something private; other kinds say their fixed fields and nothing else.
-    # Her yes to "shall I call X and ask Y" is a yes to saying Y, private or not
-    personal = message and (draft.has_personal or mentions(request_text(errand_type, details), state.private))
-    confirmed = (
-        draft.confirmed
-        and started_by == "person"
-        and she_named_it
-        and trusted
-        and not (draft.message or after)
-    )
-    personal = personal and not confirmed
-    evidence = item_id and state.item(item_id).evidence
     columns = {
         "person_id": state.person_id,
         "kind": draft.kind,
@@ -176,16 +164,13 @@ def open_errand(
         "item_id": item_id,
         "reminder_id": reminder_id,
         "after_errand_id": after,
-        "has_personal": personal,
-        "yes_first": message and (personal or draft.message),
+        "wants": draft.wants if errand_type and draft.wants in errand_type.commits else None,
         "started_by": started_by,
-        "confirmed_at": clock.now() if confirmed else None,
-        "confirmed_evidence": Jsonb(evidence.model_dump()) if confirmed and evidence else None,
+        "confirmed_at": clock.now() if asked_in else None,
+        "asked_in": asked_in,
     }
     query = f"insert into errands ({', '.join(columns)}) values ({', '.join(['%s'] * len(columns))})"
     errand_id = tx.execute(query + " returning id", list(columns.values())).fetchone()["id"]
-    if confirmed and draft.yes_up_to and item_id:
-        actions.agree_up_to(tx, errand_id, state.item_facts[item_id].conversation_id, draft.yes_up_to)
     if outcome:
         outcomes.save(tx, state.person_id, errand_view(tx, errand_id), outcome)
     else:
@@ -231,7 +216,7 @@ def _add_contact(tx: Tx, state: State, draft: ErrandDraft, started_by: str) -> i
 def _result(errand: ErrandFacts) -> str:
     if errand.outcome == "answered":
         return errand.answer or ""
-    return ", ".join(filter(None, [errand.offer_text, errand.offer_when]))
+    return errand.when_text or ""
 
 
 # ---- change_errand ----------------------------------------------------------------------
@@ -242,14 +227,15 @@ def _change_rule(state: State) -> Rule:
             continue
         errand = next((e for e in state.errands if e.id == item.change.errand_id), None)
         # an order that is being placed is stopped by code, before the model is asked: see tidy
-        nothing_committed = errand and errand.commitment in (None, "superseded")
+        nothing_committed = errand and errand.commitment is None
         if nothing_committed and not errand.outcome and new_details(errand, item.change.details):
             rule.choices.append(Choice({"item": item_id}, (f"item:{item_id}",)))
     return rule
 
 
 def new_details(errand: ErrandFacts, details: dict[str, str]) -> dict[str, str]:
-    return {f.name: details[f.name] for f in errand_types.load()[errand.kind].fields if details.get(f.name)}
+    names = [f.name for f in errand_types.load()[errand.kind].fields] + ["condition"]
+    return {name: details[name] for name in names if details.get(name)}
 
 
 def _change(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
@@ -265,9 +251,6 @@ def change_errand(tx: Tx, state: State, item_id: int) -> bool:
     if new_id is None:  # an order call had started after all; the family has an alert
         close_item(tx, item_id, "dropped")
         return False
-    errand_type = errand_types.load()[old.kind]
-    if "message" in errand_type.commits and mentions(request_text(errand_type, details), state.private):
-        tx.execute("update errands set has_personal = true, yes_first = true where id = %s", [new_id])
     close_item(tx, item_id)
     return True
 

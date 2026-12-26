@@ -7,23 +7,13 @@ from psycopg.types.json import Jsonb
 
 from app import actions, models
 from app.agent.tools.base import Choice, Rule, Tool, close_item, record_usage
-from app.agent.wording import mentions, phone_numbers
+from app.agent.wording import phone_numbers
 from app.contracts import Answer, Item, Usage
 from app.db import Tx
 from app.state import State
 
 NOT_SURE = "I could not find that out for certain. Please ask your family."
 FROM_SEARCH = "From a web search, not checked: "
-NEVER_BY_VOICE = ["address", "phone", "mobile", "telephone", "number", "family"]  # as what it is about
-BY_FAMILY = ("setup", "family")
-# Not a proof that something is no address: what it misses is stored as an everyday fact of hers, and
-# nothing sends such a fact to a service. Only people.address is ever shared.
-LIKE_AN_ADDRESS = re.compile(
-    r"\b(address|street|road|lane|avenue|nagar|colony|apartments?|pin ?code"
-    r"|(lives?|living|stay(s|ing)?|moved) (at|in|to)"
-    r"|(house|flat|floor|block|villa|door|plot) (no\.? ?)?\d+|[1-9]\d{2} ?\d{3})\b",
-    re.IGNORECASE,
-)
 
 
 def _open(state: State, *types: str) -> list[tuple[int, Item]]:
@@ -102,30 +92,15 @@ def _reminder_rule(state: State) -> Rule:
 def _set_reminder(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
     item_id = arguments["item"]
     reminder = state.item(item_id).reminder
-    actions.add_reminder(tx, state.person_id, reminder, created_by=state.item_facts[item_id].from_role)
+    asked = state.item_facts[item_id]
+    reminder_id = actions.add_reminder(tx, state.person_id, reminder, created_by=asked.from_role)
+    tx.execute("update reminders set asked_in = %s where id = %s", [asked.conversation_id, reminder_id])
     actions.record_event(tx, state.person_id, "reminder", f"Reminder set: {reminder.text}")
     close_item(tx, item_id)
 
 
 def _remember_rule(state: State) -> Rule:
-    return _rule([i for i, item in _open(state, "remember") if not _only_on_the_page(state, i, item)])
-
-
-def _only_on_the_page(state: State, item_id: int, item: Item) -> bool:
-    """Anyone can fake her number, so a call never changes where she lives, how to reach her family, or
-    anything her family stored."""
-    if state.item_facts[item_id].channel == "web":
-        return False
-    memory = item.memory
-    text = " ".join([memory.key, memory.value, *memory.data, *memory.data.values()])
-    key = memory.key.strip().casefold()
-    return bool(
-        any(m["key"].strip().casefold() == key and m["source"] in BY_FAMILY for m in state.memory)
-        or phone_numbers(text)
-        or LIKE_AN_ADDRESS.search(text)
-        or mentions(key.replace("_", " "), NEVER_BY_VOICE)
-        or mentions(text, state.private)
-    )
+    return _rule([item_id for item_id, _ in _open(state, "remember")])
 
 
 def _remember_extras(state: State) -> dict[str, dict[str, Any]]:
@@ -152,17 +127,9 @@ def _remember(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
 
 
 def _forget_rule(state: State) -> Rule:
-    return _rule([i for i, item in _open(state, "forget") if _may_forget(state, i, item)])
-
-
-def _may_forget(state: State, item_id: int, item: Item) -> bool:
-    """Not on the word of an unproven caller when her family stored it."""
-    proven = state.item_facts[item_id].trust != "unverified"
-    memories = {m["id"]: proven or m["source"] not in BY_FAMILY for m in state.memory}
-    reminders = {r["id"]: proven or r["created_by"] != "family" for r in state.reminders}
-    wanted = [memories.get(item.memory_id)] if item.memory_id else []
-    wanted += [reminders.get(item.reminder_id)] if item.reminder_id else []
-    return bool(wanted) and all(wanted)
+    memories, reminders = [m["id"] for m in state.memory], [r["id"] for r in state.reminders]
+    items = _open(state, "forget")
+    return _rule([i for i, item in items if item.memory_id in memories or item.reminder_id in reminders])
 
 
 def _forget(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:

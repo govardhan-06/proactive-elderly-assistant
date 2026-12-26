@@ -223,8 +223,7 @@ def _errand_of(state: State, decision: Decision) -> int | None:
     """For the history: which errand a choice was about, if it was one of hers."""
     arguments = decision.arguments
     wanted = {str(arguments.get("errand")), str(arguments.get("what")).removeprefix("errand:")}
-    offer = arguments.get("offer")
-    return next((e.id for e in state.errands if str(e.id) in wanted or (offer and e.offer_id == offer)), None)
+    return next((e.id for e in state.errands if str(e.id) in wanted), None)
 
 
 def _next(step: str):
