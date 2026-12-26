@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 
 from app import clock, fakes
-from app.agent import registry
+from app.agent import registry, tidy
 from app.contracts import Change, ErrandDraft
 from app.db import FOREVER
 
@@ -282,3 +282,22 @@ def test_a_yes_in_the_request_counts_only_for_her_and_a_plain_question(world, dr
     kind = ErrandDraft(**{"kind": "grocery", "goal": "g"} | draft).kind
     registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": kind})
     assert world.state().errands[0].confirmed is confirmed
+
+
+def test_a_yes_that_named_no_contact_confirms_none(world):
+    details = {"medicine": "Mednol", "strength": "5 mg", "quantity": "30"}
+    supply = world.supply(contact_id=world.contact())
+    item = world.errand_item(phone=True, kind="refill", details=details, confirmed=True)
+    registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": "refill"})
+    errand = world.state().errands[0]
+    assert (errand.memory_id, errand.confirmed) == (supply, False)
+
+
+def test_a_change_goes_before_any_call_about_the_same_errand(world):
+    errand = world.errand()
+    change = Change(errand_id=errand, action="update", details={"items": "curd"})
+    item = world.item("change", change=change)
+    assert "call_service" not in world.offers()
+    state, _ = tidy.tidy(world.tx, world.wake)
+    assert [e.id for e in state.errands if e.outcome is None] == [errand]
+    assert world.refusal("change_errand", item=item) is None

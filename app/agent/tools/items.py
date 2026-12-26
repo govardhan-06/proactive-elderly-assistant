@@ -7,13 +7,23 @@ from psycopg.types.json import Jsonb
 
 from app import actions, models
 from app.agent.tools.base import Choice, Rule, Tool, close_item, record_usage
-from app.agent.wording import mentions
+from app.agent.wording import mentions, phone_numbers
 from app.contracts import Answer, Item, Usage
 from app.db import Tx
 from app.state import State
 
 NOT_SURE = "I could not find that out for certain. Please ask your family."
-NEVER_BY_VOICE = ["address", "phone", "mobile", "telephone", "number", "family"]
+FROM_SEARCH = "From a web search, not checked: "
+NEVER_BY_VOICE = ["address", "phone", "mobile", "telephone", "number", "family"]  # as what it is about
+BY_FAMILY = ("setup", "family")
+# Not a proof that something is no address: what it misses is stored as an everyday fact of hers, and
+# nothing sends such a fact to a service. Only people.address is ever shared.
+LIKE_AN_ADDRESS = re.compile(
+    r"\b(address|street|road|lane|avenue|nagar|colony|apartments?|pin ?code"
+    r"|(lives?|living|stay(s|ing)?|moved) (at|in|to)"
+    r"|(house|flat|floor|block|villa|door|plot) (no\.? ?)?\d+|[1-9]\d{2} ?\d{3})\b",
+    re.IGNORECASE,
+)
 
 
 def _open(state: State, *types: str) -> list[tuple[int, Item]]:
@@ -44,12 +54,24 @@ def facts(state: State) -> list[str]:
 
 def _ask_model(state: State, arguments: dict[str, Any]) -> tuple[Answer, Usage]:
     item_id = arguments["item"]
-    known = facts(state)
-    known += [f"from a web search, not checked: {text}" for text in state.item_facts[item_id].found or []]
+    stored, found = facts(state), state.item_facts[item_id].found or []
+    known = stored + [f"from a web search, not checked: {text}" for text in found]
     answer, usage = models.get_models().answer(state.item(item_id).text, known, state.language)
-    if answer.basis == "facts" and _numbers(answer.text) - _numbers(" ".join(known)):
-        answer = Answer(text=NOT_SURE, basis="none")
-    return answer, usage
+    text = answer.text
+    if found:  # a number to ring must never come from a stranger's page
+        hers = [_digits(number) for number in phone_numbers(" ".join(stored))]
+        for number in phone_numbers(text):
+            if _digits(number) not in hers:
+                text = text.replace(number, "a number I have not checked")
+    if answer.basis == "facts" and _numbers(text) - _numbers(" ".join(known)):
+        return Answer(text=NOT_SURE, basis="none"), usage
+    if found and answer.basis != "none":  # nobody can tell which part came from where
+        text = FROM_SEARCH + text
+    return answer.model_copy(update={"text": text}), usage
+
+
+def _digits(number: str) -> str:
+    return re.sub(r"\D", "", number)[-10:]
 
 
 def _numbers(text: str) -> set[int]:
@@ -59,7 +81,7 @@ def _numbers(text: str) -> set[int]:
 def _answer(tx: Tx, state: State, arguments: dict[str, Any], prepared: tuple[Answer, Usage]) -> None:
     item_id, (answer, usage) = arguments["item"], prepared
     text = answer.text
-    if answer.basis == "general":
+    if answer.basis == "general" and not text.startswith(FROM_SEARCH):
         text = f"This is general knowledge: {text}"
     if answer.offer_to_ask:
         text += " This can change. Shall I ring and ask?"
@@ -90,14 +112,20 @@ def _remember_rule(state: State) -> Rule:
 
 
 def _only_on_the_page(state: State, item_id: int, item: Item) -> bool:
-    """Anyone can fake her number, so a call never changes where she lives or how to reach her family."""
+    """Anyone can fake her number, so a call never changes where she lives, how to reach her family, or
+    anything her family stored."""
     if state.item_facts[item_id].channel == "web":
         return False
     memory = item.memory
     text = " ".join([memory.key, memory.value, *memory.data, *memory.data.values()])
-    words = memory.key.replace("_", " ")
-    long_number = re.search(r"\d(?:[\s().-]*\d){6}", text) is not None
-    return long_number or mentions(words, NEVER_BY_VOICE) or mentions(text, state.private)
+    key = memory.key.strip().casefold()
+    return bool(
+        any(m["key"].strip().casefold() == key and m["source"] in BY_FAMILY for m in state.memory)
+        or phone_numbers(text)
+        or LIKE_AN_ADDRESS.search(text)
+        or mentions(key.replace("_", " "), NEVER_BY_VOICE)
+        or mentions(text, state.private)
+    )
 
 
 def _remember_extras(state: State) -> dict[str, dict[str, Any]]:
@@ -124,15 +152,17 @@ def _remember(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
 
 
 def _forget_rule(state: State) -> Rule:
-    memories = [memory["id"] for memory in state.memory]
-    reminders = [reminder["id"] for reminder in state.reminders]
-    return _rule(
-        [
-            item_id
-            for item_id, item in _open(state, "forget")
-            if item.memory_id in memories or item.reminder_id in reminders
-        ]
-    )
+    return _rule([i for i, item in _open(state, "forget") if _may_forget(state, i, item)])
+
+
+def _may_forget(state: State, item_id: int, item: Item) -> bool:
+    """Not on the word of an unproven caller when her family stored it."""
+    proven = state.item_facts[item_id].trust != "unverified"
+    memories = {m["id"]: proven or m["source"] not in BY_FAMILY for m in state.memory}
+    reminders = {r["id"]: proven or r["created_by"] != "family" for r in state.reminders}
+    wanted = [memories.get(item.memory_id)] if item.memory_id else []
+    wanted += [reminders.get(item.reminder_id)] if item.reminder_id else []
+    return bool(wanted) and all(wanted)
 
 
 def _forget(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:

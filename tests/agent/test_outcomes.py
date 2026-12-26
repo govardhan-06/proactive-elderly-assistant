@@ -4,9 +4,10 @@ from datetime import timedelta
 
 import pytest
 
-from app import clock, fakes
+from app import actions, clock, fakes
 from app.agent import registry, tidy
 from app.contracts import Change, Found
+from app.db import FOREVER
 
 
 def service(world, times=1, **reading):
@@ -146,13 +147,16 @@ def test_not_now_only_moves_the_work(world, why, at, monkeypatch):
         world.make.conversation(world.make.person(), "tell_elder", other_number=phone, state="active")
         until = now + timedelta(minutes=2)
     else:
-        world.tx.execute("update switches set is_on = true")
-        until = now + timedelta(minutes=2)
+        actions.stop_everything(world.tx)
+        until = FOREVER
     for _ in range(2):
         _, allowed = tidy.tidy(world.tx, world.wake)
         assert "call_service" not in [name for name, rule in allowed.by_tool.items() if rule.choices]
     assert deferred(world) == [until]
     assert world.state().errands[0].outcome is None
+    if why == "everything paused":
+        actions.start_everything(world.tx)
+        assert deferred(world) == [now]
     assert world.one("select count(*) from decisions") == 0
 
 
@@ -242,7 +246,8 @@ def test_find_saves_the_first_usable_number_as_new_and_searches_without_her_deta
     monkeypatch.setattr(fakes, "get_finder", lambda: finder)
     world.supply(value="Mednol")
     goal = f"plumber for Testa Person at 12 Rose Street, who takes Mednol, ring {world.phone}"
-    errand = world.errand("general", contact=False, goal=goal, confirmed=False)
+    details = {"request": "mend the tap", "contact_name": goal}
+    errand = world.errand("general", contact=False, details=details, confirmed=False)
     choice = {"what": f"errand:{errand}"}
     found = registry.TOOLS["find"].prepare(world.state(), choice)
     assert registry.attempt(world.tx, world.wake, "find", choice, found).allowed
