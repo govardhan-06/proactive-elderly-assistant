@@ -36,8 +36,8 @@ def test_what_people_say_is_shown_as_text(her, page):
     closed = her.errand(NASTY)
     her.close(closed, "answered", answer=NASTY)
     m.item(her.her, "question", data={"type": "question", "text": NASTY, "answer": NASTY})
-    m.row("events", person_id=her.her, kind="k", text=NASTY, level="red", evidence=evidence)
-    m.row("events", person_id=None, kind="k", text=NASTY, evidence=evidence)
+    her.event(NASTY, level="red", evidence=evidence)
+    her.event(NASTY, evidence=evidence, person=False)
     m.row("memory", person_id=her.her, kind="supply", key=NASTY, value=NASTY, source="family")
     m.row("reminders", person_id=her.her, text=NASTY, next_at=clock.now(), created_by="person")
     open_operator(page)
@@ -62,12 +62,12 @@ def test_no_full_phone_number_anywhere(her, page):
     m = her.make
     phone = "+919000077777"
     said = f"call me on {phone} or 90000 77777"
-    contact = m.contact(her.her, name="Shop", phone=phone)
+    contact = m.contact(her.her, name=f"Shop {phone}", kind=phone, phone=phone)
     errand = her.errand(said, contact_id=contact)
     her.heard("ask_service", errand, {"key_lines": [{"english": said, "original": said + "!"}]})
     m.item(her.her, "question", data={"type": "question", "text": said, "answer": said})
-    m.row("events", person_id=her.her, kind="k", text=said, level="red")
-    m.row("events", person_id=None, kind="k", text=said)
+    her.event(said, level="red")
+    her.event(said, person=False)
     m.row("reminders", person_id=her.her, text=said, next_at=clock.now(), created_by="person")
     open_operator(page)
     for path in [*PAGES, "/operator"]:
@@ -97,9 +97,42 @@ def test_a_family_question_and_her_message_are_shown(her, page):
     assert "Bring the blue bag" in text and "Please ring her before acting on it" in text
 
 
+def test_a_change_asked_here_is_never_called_done(her, page):
+    change = {"type": "change", "text": "Cancel the milk", "change": {"action": "cancel"}}
+    her.make.item(her.her, "change", status="handled", data=change)
+    text = page.get("/").text
+    assert "Looked at. See the errand." in text and "Done." not in text
+
+
+def test_the_operator_reads_what_an_unmatched_caller_said(her, page):
+    evidence = {"claims": "a plumber", "lines": [{"original": "o", "english": "Please call back"}]}
+    her.event("Someone rang and left a message.", person=False, evidence=evidence)
+    open_operator(page)
+    text = page.get("/operator").text
+    assert "They said they are: a plumber" in text and "Please call back" in text
+
+
+@pytest.mark.parametrize("form", ["/ask", "/contacts", "/reminders"])
+def test_a_refused_form_still_names_a_page_to_refresh_from(her, page, form):
+    text = page.submit(form).text
+    current = re.search(r'<a href="([^"]+)" aria-current="page"', text)[1]
+    fresh = page.get(current)
+    assert fresh.status_code == 200 and 'id="live"' in fresh.text and 'id="live"' in text
+
+
+def test_a_reminder_outside_call_hours_is_added_with_a_note(her, page):
+    form = page.get("/plans").text
+    assert 'data-opens="08:00"' in form and 'data-closes="21:00"' in form
+    assert "outside" in page.submit("/reminders", text="tablet", at="2027-01-10T22:00").text.split("<h2>")[0]
+    assert (
+        "outside" not in page.submit("/reminders", text="walk", at="2027-01-10T20:59").text.split("<h2>")[0]
+    )
+    assert count(her, "reminders") == 2
+
+
 def test_history_is_split_into_pages(her, page):
     for n in range(35):
-        her.make.row("events", person_id=her.her, kind="k", text=f"line {n}.")
+        her.event(f"line {n}.")
     first, second = page.get("/history").text, page.get("/history?page=2").text
     assert "line 34." in first and "line 0." not in first and "Older" in first
     assert "line 0." in second and "line 34." not in second and "Older" not in second
@@ -307,7 +340,7 @@ def test_the_operator_sees_each_decision_and_unmatched_callers(her, page):
     offered = Jsonb([{"name": "call_service"}, "do_nothing"])
     columns |= {"offered": offered, "tool": "commit", "arguments": {"offer": 7}}
     m.row("decisions", step=1, allowed=False, gate_reason="no consent", **columns)
-    m.row("events", person_id=None, kind="unknown_caller", text="Someone said they are a shop")
+    her.event("Someone said they are a shop", person=False)
     open_operator(page)
     text = page.get("/operator").text
     for part in (

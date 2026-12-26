@@ -4,7 +4,7 @@
 <h2>Contacts</h2>
 {% if contacts %}<ul class="rows">
 {% for c in contacts %}
-<li><div><b>{{ c.name }}</b>{% if c.is_new %} <span class="tag">new number</span>{% endif %}<p class="soft">{{ c.kind }}, {{ c.phone | mask }}. Added by {{ {"person": person, "family": "family", "setup": "setup", "found": "a search"}[c.source] }}.</p></div></li>
+<li><div><b>{{ c.name | hide_numbers }}</b>{% if c.is_new %} <span class="tag">new number</span>{% endif %}<p class="soft">{{ c.kind | hide_numbers }}, {{ c.phone | mask }}. Added by {{ {"person": person, "family": "family", "setup": "setup", "found": "a search"}[c.source] }}.</p></div></li>
 {% endfor %}
 </ul>{% else %}<p class="soft">No contacts yet.</p>{% endif %}
 </div>

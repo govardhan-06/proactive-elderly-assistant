@@ -31,6 +31,7 @@ SAID = {  # shown once after a form; the address only carries the name
     "asked": "Sent. The assistant will start on it within a minute.",
     "contact": "Contact saved.",
     "reminder": "Reminder added.",
+    "late_reminder": "Reminder added. It rings at the time you chose, which is outside the usual call hours.",
     "reminder_cancelled": "Reminder cancelled.",
     "schedule_cancelled": "Cancelled. The assistant will look at that errand again.",
     "errand_cancelled": "Cancelled. Nothing will be ordered, booked or sent.",
@@ -228,7 +229,9 @@ def add_reminder(
         if isinstance(reminder, str):
             return person_page(request, session, "plans", tx, problem=reminder, form=form)
         actions.add_reminder(tx, session["id"], reminder, created_by="family")
-    return go("/plans", "reminder")
+    opens, closes = settings.call_window
+    usual = opens <= reminder.at.time() < closes
+    return go("/plans", "reminder" if usual else "late_reminder")
 
 
 def _reminder(tz: ZoneInfo, text: str, at: str, repeat: str, ends_on: str) -> ReminderDraft | str:

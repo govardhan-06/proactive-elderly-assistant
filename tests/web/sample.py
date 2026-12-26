@@ -32,8 +32,10 @@ def fill(make: Make) -> None:
         "service": {"result": "offer"},
         **said("തിങ്കളാഴ്ച പത്തുമണിക്ക് വരാം.", "She can come on Monday at ten."),
     }
-    her.heard("ask_service", visit, reading, **ago(20))
-    offer = her.offer(visit, "booking", None, "Eye check-up", when_text="Monday at 10 am")
+    priced = her.heard("ask_service", visit, reading, **ago(20))
+    offer = her.offer(
+        visit, "booking", None, "Eye check-up", when_text="Monday at 10 am", conversation_id=priced
+    )
     her.call("ask_elder", visit, offer_id=offer, state="active", started_at=clock.now())
     milk = her.errand("Order milk and rice", kind="grocery", contact="Corner Shop")
     her.committed(milk, "confirmed", reading={"commit": {"result": "confirmed"}}, **ago(200))
@@ -60,14 +62,12 @@ def fill(make: Make) -> None:
     taxi = his.errand("Tell the driver to come at six", contact="Driver")
     his.committed(taxi, "unknown", kind="message", reading={"safety": {"fraud": "yes"}}, **ago(15))
     his.close(taxi, "unknown")
-    alert = make.row(
-        "events",
-        person_id=his.her,
+    alert = his.event(
         kind="fraud",
         level="red",
         errand_id=taxi,
         text="We stopped a suspicious call. Please check with him.",
-        evidence={"original": "अभी पैसे भेजो", "english": "Send the money now"},
+        evidence={"line": {"original": "अभी पैसे भेजो", "english": "Send the money now"}},
     )
     make.conversation(his.her, "tell_family", event_id=alert, state="ended", result="no_answer")
     wake = make.row("wakeups", person_id=his.her, reason="request", dedupe_key="w", due_at=clock.now())
@@ -85,9 +85,7 @@ def fill(make: Make) -> None:
         allowed=True,
         usage_id=usage,
     )
-    make.row(
-        "events", person_id=None, kind="unknown_caller", text="Someone on 9000012345 asked for a deposit"
-    )
+    his.event("Someone on 9000012345 asked for a deposit", person=False)
     Home(make, "Meera")
 
 

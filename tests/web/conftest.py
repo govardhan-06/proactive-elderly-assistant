@@ -65,6 +65,11 @@ class Home:
             purpose, errand, **{"state": "ended", "result": "connected", "reading": reading} | times | columns
         )
 
+    def event(self, text, person=True, **columns):
+        """As actions.record_event writes it, with the app's clock."""
+        defaults = {"kind": "k", "created_at": clock.now(), "person_id": self.her if person else None}
+        return self.make.row("events", text=text, **defaults | columns)
+
     def offer(self, errand, kind="order", amount=48000, what="2 litres of milk", **columns):
         contact = self.one("select contact_id from errands where id = %s", errand)
         ids = {"person_id": self.her, "errand_id": errand, "contact_id": contact}

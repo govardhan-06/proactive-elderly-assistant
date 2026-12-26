@@ -33,7 +33,7 @@
 <div class="quote">
 {% if card.offer.amount %}<strong>{{ card.offer.amount }}</strong>{% elif card.offer.no_price %}<strong class="small">no price given</strong>{% endif %}
 <span>{{ card.offer.what | hide_numbers }}</span>
-<span>{{ card.offer.who }}{% if card.offer.is_new %} <span class="tag">new number</span>{% endif %}</span>
+<span>{{ card.offer.who | hide_numbers }}{% if card.offer.is_new %} <span class="tag">new number</span>{% endif %}</span>
 {% if card.offer.when %}<span>{{ card.offer.when | hide_numbers }}</span>{% endif %}
 </div>
 {% endif %}

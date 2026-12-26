@@ -19,8 +19,14 @@ LIVE = (
 )
 CALL = (
     "select c.*, o.name as contact_name, o.phone as contact_phone, s.id as consent_id,"
-    " s.evidence as yes_evidence from conversations c left join contacts o on o.id = c.contact_id"
-    " left join consents s on s.conversation_id = c.id"
+    " s.evidence as yes_evidence, m.status as commitment, c.other_number = p.phone as from_her,"
+    " e.confirmed_evidence->>'conversation_id' = c.id::text as confirmed_details,"
+    " exists (select 1 from offers where conversation_id = c.id) as made_offer"
+    " from conversations c join people p on p.id = c.person_id"
+    " left join contacts o on o.id = c.contact_id or (c.purpose = 'inbound' and c.contact_id is null"
+    "   and o.person_id = c.person_id and o.phone = c.other_number)"
+    " left join consents s on s.conversation_id = c.id left join commitments m on m.id = c.commitment_id"
+    " left join errands e on e.id = c.errand_id"
 )
 
 
@@ -40,7 +46,8 @@ class Viewer:
         return moment and moment.astimezone(self.now.tzinfo)
 
     def audit(self, moment: datetime) -> datetime:
-        """created_at is real time; a moved clock (CLOCK_OFFSET_HOURS) moves everything else."""
+        """For a created_at that Postgres filled in with real time: a moved clock (CLOCK_OFFSET_HOURS)
+        moves everything else, events included."""
         return self.local(moment + timedelta(hours=settings.clock_offset_hours))
 
     def when(self, moment: datetime | None) -> str:
@@ -98,7 +105,9 @@ def plans_page(v: Viewer) -> dict[str, Any]:
     for row in supplies:
         due = row["due_on"]
         row["due"] = words.day(datetime.combine(due, v.now.time(), v.now.tzinfo), v.now) if due else None
-    return {"reminders": reminders, "schedules": schedules, "supplies": supplies}
+    opens, closes = (f"{at:%H:%M}" for at in settings.call_window)
+    plans = {"reminders": reminders, "schedules": schedules, "supplies": supplies}
+    return plans | {"opens": opens, "closes": closes}
 
 
 def contacts_page(v: Viewer) -> dict[str, Any]:
@@ -119,7 +128,7 @@ def history_page(v: Viewer, page: int) -> dict[str, Any]:
         "   where person_id = %(id)s and status = 'closed'"
         " union all select 'request', id, created_at + %(moved)s from requests"
         "   where person_id = %(id)s and channel = 'web'"
-        " union all select 'event', id, created_at + %(moved)s from events"
+        " union all select 'event', id, created_at from events"
         "   where person_id = %(id)s and errand_id is null and conversation_id is null"
         " union all select 'call', id, coalesce(started_at, ended_at, created_at + %(moved)s)"
         "   from conversations"
@@ -201,7 +210,8 @@ def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
         errand_id,
     )[0]
     yes = v.rows(
-        "select s.shared_fields, bool_or(c.state = 'lost') as maybe, bool_or(c.result = 'connected'"
+        "select s.shared_fields, bool_or(c.state = 'lost' or (c.result = 'connected'"
+        "   and c.reading #>> '{commit,result}' = 'changed')) as maybe, bool_or(c.result = 'connected'"
         "   and c.reading #>> '{commit,result}' is distinct from 'changed') as reached"
         " from commitments m join consents s on s.id = m.consent_id"
         " left join conversations c on c.commitment_id = m.id where m.errand_id = %s"
@@ -234,7 +244,8 @@ def _timeline(v: Viewer, errand_id: int, start: dict) -> list[dict]:
     """Newest first. An event about a call is shown with that call."""
     calls = v.rows(
         f"{CALL} where c.person_id = %s and c.state <> 'cancelled' and (c.errand_id = %s"
-        " or exists (select 1 from topics t where t.conversation_id = c.id and t.errand_id = %s))",
+        " or exists (select 1 from topics t where t.conversation_id = c.id and t.errand_id = %s))"
+        " order by c.id desc",
         v.id,
         errand_id,
         errand_id,
@@ -278,17 +289,17 @@ def _call_entry(v: Viewer, call_id: int, call: dict | None = None, errand_id: in
     )
     about_this = errand_id is None or c["errand_id"] == errand_id
     if about_this:
-        text = call_line(c, c["consent_id"] is not None, contact)
+        text = call_line(c, contact)
         said = quotes(reading.get("key_lines"), c["yes_evidence"], *parts, *(e["evidence"] for e in events))
     else:  # a call mostly about something else, which also told her this
-        text = call_line({**c, "purpose": "tell_elder"}, False, None)
+        text = call_line({**c, "purpose": "tell_elder"}, None)
         said = quotes(*(e["evidence"] for e in events))
     return {
         "key": f"call-{c['id']}",
         "at": v.local(c["started_at"] or c["ended_at"]) or v.audit(c["created_at"]),
         "text": text,
         "quotes": said,
-        "notes": [e["text"] for e in events],
+        "notes": [line for e in events for line in (e["text"], *words.notes(e["evidence"]))],
         "items": _items(v, "q.conversation_id = %s", c["id"]) if errand_id is None else [],
         "cost": _cost_words(1, c["cost_paise"]) if errand_id is None else None,
     }
@@ -298,10 +309,10 @@ def _event_entry(v: Viewer, event_id: int, event: dict | None = None) -> dict:
     e = event or v.rows("select * from events where person_id = %s and id = %s", v.id, event_id)[0]
     return {
         "key": f"event-{e['id']}",
-        "at": v.audit(e["created_at"]),
+        "at": v.local(e["created_at"]),
         "text": e["text"],
         "quotes": quotes(e["evidence"]),
-        "notes": [],
+        "notes": words.notes(e["evidence"]),
     }
 
 
@@ -342,11 +353,13 @@ def _became(row: dict) -> str:
         return "This could not be done."
     if row["status"] == "open":
         return f"Waiting for {row['waits_for']}" if row["waits_for"] else "Working on it"
+    if row["type"] == "change":  # a cancel can come too late, and the item does not say so
+        about_errand = (row["data"].get("change") or {}).get("action") in ("cancel", "update")
+        return "Looked at. See the errand." if about_errand else "Looked at."
     done = {
         "reminder": "Reminder set.",
         "remember": "Saved.",
         "forget": "Removed.",
-        "change": "Done.",
         "tell_family": "Passed on.",
         "unsupported": "The assistant cannot do this.",
     }
@@ -384,15 +397,15 @@ def messages(v: Viewer) -> list[dict]:
 
 # ---- alerts
 def alerts(v: Viewer) -> list[dict]:
-    rows = v.rows(  # created_at is an audit column, so it is compared with the database's own clock
-        "select * from events where person_id = %s and level <> 'info' and created_at > now() - %s"
+    rows = v.rows(
+        "select * from events where person_id = %s and level <> 'info' and created_at > %s"
         " order by level = 'red' desc, id desc limit 10",
         v.id,
-        ALERTS_SHOWN,
+        v.now - ALERTS_SHOWN,
     )
     return [
         _event_entry(v, row["id"], row)
-        | {"red": row["level"] == "red", "time": v.when(v.audit(row["created_at"]))}
+        | {"red": row["level"] == "red", "time": v.when(row["created_at"])}
         | {"reached": _family_reached(v, row["id"]) if row["level"] == "red" else None}
         for row in rows
     ]
@@ -470,4 +483,5 @@ def operator_page(tx: Tx) -> dict[str, Any]:
     ).fetchall()
     for row in unmatched:
         row["quotes"] = quotes(row["evidence"])
+        row["notes"] = words.notes(row["evidence"])
     return {"decisions": decisions, "unmatched": unmatched}

@@ -53,7 +53,7 @@ def planted(home, name):
         dedupe_key=name,
         due_at=clock.now() + timedelta(days=1),
     )
-    make.row("events", person_id=her, kind="k", text=f"{name} alert", level="red")
+    h.event(f"{name} alert", level="red")
     return h, {"reminders": reminder, "schedules": schedule, "errands": open_errand}
 
 

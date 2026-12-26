@@ -5,6 +5,7 @@
 {% for alert in alerts %}
 <section class="alert{% if alert.red %} red{% endif %}" aria-label="{{ "Urgent alert" if alert.red else "Alert" }}">
 <b data-news>{{ alert.text | hide_numbers }}</b>
+{% for note in alert.notes %}<p>{{ note | hide_numbers }}</p>{% endfor %}
 {{ parts.quoted(alert.quotes, "alert-" ~ alert.key, lang) }}
 <p>{{ alert.time }}.{% if alert.reached %} {{ alert.reached }}{% endif %}</p>
 </section>
