@@ -71,24 +71,15 @@ def _known_contact(state: State, draft: ErrandDraft) -> int | None:
         return None
 
 
-def _start_extras(state: State) -> dict[str, dict[str, Any]]:
-    supplies = [m["id"] for m in state.memory if m["kind"] == "supply" and not m["in_progress"]]
-    if not supplies:
-        return {}
-    text = "The stored supply an item is about, if it is about one"
-    return {"supply": {"type": "integer", "enum": supplies, "description": text, "optional": True}}
-
-
 def _start(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
     source, id_ = arguments["what"].split(":")
-    memory_id = int(id_) if source == "memory" else arguments.get("supply")
-    memory = next((m for m in state.memory if m["id"] == memory_id), None)
     if source == "memory":
+        memory = next(m for m in state.memory if m["id"] == int(id_))
         goal = f"Get more: {memory['key']}, {memory['value']}"[:300]
         draft = ErrandDraft(kind=arguments["kind"], goal=goal)
         open_errand(tx, state, draft, "agent", memory=memory)
     elif source == "item":
-        open_item(tx, state, int(id_), memory=memory)
+        open_item(tx, state, int(id_))
     else:
         open_reminder(tx, state)
 
@@ -137,12 +128,16 @@ def open_errand(
     errand_type = errand_types.load().get(draft.kind)
     fields = [field.name for field in errand_type.fields] if errand_type else []
     given = {k: v for k, v in draft.details.items() if k in fields and v}
-    memory = memory or _same_supply(state, fields, given)
+    if outcome:  # only so that she can be told: it takes up no contact and no supply
+        draft = draft.model_copy(update={"contact_id": None, "contact_phone": None})
+    else:
+        memory = memory or _same_supply(state, fields, given)
     usual = {k: str(v) for k, v in (memory["data"] if memory else {}).items() if k in fields and v}
     details = usual | given
     contact_id = _known_contact(state, draft)
-    if contact_id is None and draft.contact_phone and not outcome:
+    if contact_id is None and draft.contact_phone:
         contact_id = _add_contact(tx, state, draft, started_by)
+    she_named_it = contact_id is not None
     if contact_id is None and memory and not _busy(state, memory["contact_id"]):
         contact_id = memory["contact_id"]
     if contact_id is None and draft.contact_name:
@@ -159,6 +154,7 @@ def open_errand(
     confirmed = (
         draft.confirmed
         and started_by == "person"
+        and she_named_it
         and trusted
         and not (personal or draft.message or after or usual.keys() - given.keys())
     )
@@ -219,31 +215,35 @@ def _change_rule(state: State) -> Rule:
         if item.type != "change" or item.change.action != "update" or item_id in state.waiting_items:
             continue
         errand = next((e for e in state.errands if e.id == item.change.errand_id), None)
-        nothing_committed = errand and (
-            errand.commitment in (None, "superseded")
-            or (errand.commitment == "placing" and not errand.commit_unsure and not errand.talking)
-        )
-        if nothing_committed and not errand.outcome and _new_details(errand, item.change.details):
+        # an order that is being placed is stopped by code, before the model is asked: see tidy
+        nothing_committed = errand and errand.commitment in (None, "superseded")
+        if nothing_committed and not errand.outcome and new_details(errand, item.change.details):
             rule.choices.append(Choice({"item": item_id}, (f"item:{item_id}",)))
     return rule
 
 
-def _new_details(errand: ErrandFacts, details: dict[str, str]) -> dict[str, str]:
+def new_details(errand: ErrandFacts, details: dict[str, str]) -> dict[str, str]:
     return {f.name: details[f.name] for f in errand_types.load()[errand.kind].fields if details.get(f.name)}
 
 
 def _change(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
-    item_id = arguments["item"]
+    change_errand(tx, state, arguments["item"])
+
+
+def change_errand(tx: Tx, state: State, item_id: int) -> bool:
+    """False: the order call is under way or may have gone through. Nothing changed; family has an alert."""
     change = state.item(item_id).change
     old = state.errand(change.errand_id)
-    details = _new_details(old, change.details)
+    details = new_details(old, change.details)
     new_id = actions.restart_errand(tx, state.person_id, old.id, details, item_id)
     if new_id is None:  # an order call had started after all; the family has an alert
-        return close_item(tx, item_id, "dropped")
+        close_item(tx, item_id, "dropped")
+        return False
     errand_type = errand_types.load()[old.kind]
     if "message" in errand_type.commits and mentions(request_text(errand_type, details), state.private):
         tx.execute("update errands set has_personal = true, yes_first = true where id = %s", [new_id])
     close_item(tx, item_id)
+    return True
 
 
 # ---- find -------------------------------------------------------------------------------
@@ -335,7 +335,6 @@ TOOLS = [
         " is running out, or from a reminder that is due.",
         risk="free",
         rule=_start_rule,
-        extras=_start_extras,
         run=_start,
     ),
     Tool(

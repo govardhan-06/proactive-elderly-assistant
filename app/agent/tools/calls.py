@@ -5,7 +5,7 @@ from typing import Any, Literal
 from app import actions
 from app.agent import outcomes
 from app.agent.outcomes import MAX_LATER, MAX_UNANSWERED, MAX_UNCLEAR
-from app.agent.tools.base import Choice, Rule, Tool, close_item, her_number, queue_call
+from app.agent.tools.base import Choice, Rule, Tool, Wait, close_item, her_number, queue_call
 from app.agent.tools.errands import needs_search
 from app.agent.wording import cover, family_message
 from app.contracts import Verdict
@@ -37,6 +37,25 @@ def next_call(errand: ErrandFacts) -> NextCall | None:
     return "commit" if not errand.commit_unsure and errand.commit_failed < MAX_UNANSWERED else None
 
 
+def changing(state: State) -> set[int]:
+    """Errands somebody has just asked to change: no call about one goes out on the old details."""
+    return {
+        item.change.errand_id
+        for item_id, item in state.items
+        if item.type == "change" and item.change.action == "update" and item_id not in state.waiting_items
+    }
+
+
+def _ring(
+    rule: Rule, state: State, errand: ErrandFacts, verdict: Verdict, arguments: dict, *more: str
+) -> None:
+    thing = f"errand:{errand.id}"
+    if errand.id in changing(state):
+        rule.waits.append(Wait(thing, None))
+    else:
+        rule.ring(verdict, arguments, thing, *more)
+
+
 def _again(tries: Tries) -> bool:
     return tries.unanswered < MAX_UNANSWERED and tries.unclear < MAX_UNCLEAR and tries.later < MAX_LATER
 
@@ -54,7 +73,7 @@ def _ask_rule(state: State) -> Rule:
         about = next_call(errand)
         if about in ("details", "offer"):
             arguments = {"errand": errand.id, "about": about}
-            rule.ring(errand.may_ring_her, arguments, f"errand:{errand.id}", *_news(state))
+            _ring(rule, state, errand, errand.may_ring_her, arguments, *_news(state))
     return rule
 
 
@@ -76,7 +95,7 @@ def _service_rule(state: State) -> Rule:
     rule = Rule()
     for errand in state.errands:
         if next_call(errand) == "service":
-            rule.ring(errand.may_ring_service, {"errand": errand.id}, f"errand:{errand.id}")
+            _ring(rule, state, errand, errand.may_ring_service, {"errand": errand.id})
     return rule
 
 
@@ -93,7 +112,7 @@ def _commit_rule(state: State) -> Rule:
     rule = Rule()
     for errand in state.errands:
         if next_call(errand) == "commit":
-            rule.ring(errand.may_ring_service, {"offer": errand.offer_id}, f"errand:{errand.id}")
+            _ring(rule, state, errand, errand.may_ring_service, {"offer": errand.offer_id})
     return rule
 
 
