@@ -492,3 +492,10 @@ def test_prompts_exist():
         "answer.md",
         "judge.toml",
     }
+
+
+def test_the_models_are_told_the_dates_of_the_coming_week():
+    fake = models(SaveRequest={"items": [{"type": "question", "text": "?", "quote": "Hello"}]})
+    fake.understand("Hello", STATE)
+    assert "Now: Monday 2027-01-04T10:00. Next days: Tuesday 2027-01-05" in fake.client.seen[0]
+    assert "Monday 2027-01-11" in fake.client.seen[0]

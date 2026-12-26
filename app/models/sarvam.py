@@ -247,7 +247,9 @@ def _types(extra: ErrandType | None = None) -> str:
 
 
 def _now(now: datetime) -> str:
-    return f"Now: {now:%A} {now:%Y-%m-%dT%H:%M}"
+    """With the coming week written out: 105B gets the date of "Monday" wrong when it has to count."""
+    week = ", ".join(f"{day:%A} {day:%Y-%m-%d}" for day in (now + timedelta(days=n) for n in range(1, 8)))
+    return f"Now: {now:%A} {now:%Y-%m-%dT%H:%M}. Next days: {week}"
 
 
 def _her_records(inp: ReadInput) -> dict[str, list]:
