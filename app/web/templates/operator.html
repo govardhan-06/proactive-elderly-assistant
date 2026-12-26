@@ -25,7 +25,7 @@
 </div>
 <h2>Messages from callers nobody could be matched to</h2>
 {% if unmatched %}<ul class="tl">
-{% for e in unmatched %}<li><time>{{ e.created_at.strftime("%-d %b %H:%M") }}</time><div>{% if e.level != "info" %}<span class="tag">{{ e.level }}</span> {% endif %}{{ e.text | hide_numbers }}{{ parts.quoted(e.quotes, "event-" ~ e.id, "und") }}</div></li>{% endfor %}
+{% for e in unmatched %}<li><time>{{ e.created_at.strftime("%-d %b %H:%M") }}</time><div>{% if e.level != "info" %}<span class="tag">{{ e.level }}</span> {% endif %}{{ e.text | hide_numbers }}{% for note in e.notes %}<p class="note">{{ note | hide_numbers }}</p>{% endfor %}{{ parts.quoted(e.quotes, "event-" ~ e.id, "und") }}</div></li>{% endfor %}
 </ul>{% else %}<p class="soft">None.</p>{% endif %}
 </main>
 {% endblock %}

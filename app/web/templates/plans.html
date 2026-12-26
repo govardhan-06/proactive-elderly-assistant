@@ -34,7 +34,8 @@
 <label for="text">Remind {{ person }} to</label>
 <input id="text" name="text" maxlength="300" required value="{{ form.text }}">
 <label for="at">Day and time, where {{ person }} is</label>
-<input id="at" name="at" type="datetime-local" required value="{{ form.at }}">
+<input id="at" name="at" type="datetime-local" required value="{{ form.at }}" aria-describedby="late" data-opens="{{ opens }}" data-closes="{{ closes }}">
+<p class="note" id="late" role="status"></p>
 <label for="repeat">How often</label>
 <select id="repeat" name="repeat">
 {% for value, label in [("none", "Once"), ("daily", "Every day"), ("weekly", "Every week"), ("monthly", "Every month")] %}

@@ -240,9 +240,11 @@ def test_her_own_early_reminder_may_ring_but_an_errand_may_not(tx, make, her, at
     now = at("2027-01-10 06:00")
     hers = make.row("reminders", person_id=her, text="t", next_at=now, created_by="person")
     familys = make.row("reminders", person_id=her, text="t", next_at=now, created_by="family")
+    agents = make.row("reminders", person_id=her, text="t", next_at=now, created_by="agent")
     other_persons = make.row("reminders", person_id=make.person(), text="t", next_at=now, created_by="person")
     assert ask(tx, her, "tell_elder", reminder_id=hers).status == "yes"
-    assert ask(tx, her, "tell_elder", reminder_id=familys).status == "not_now"
+    assert ask(tx, her, "tell_elder", reminder_id=familys).status == "yes"
+    assert ask(tx, her, "tell_elder", reminder_id=agents).status == "not_now"
     assert ask(tx, her, "tell_elder", reminder_id=other_persons).status == "not_now"
     assert ask(tx, her, "ask_service", reminder_id=hers).status == "not_now"
     assert ask(tx, her, "ask_service").status == "not_now"

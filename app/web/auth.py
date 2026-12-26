@@ -20,7 +20,8 @@ log = logging.getLogger(__name__)
 
 Who = Literal["family", "operator"]
 LASTS, KNOWN_LASTS = timedelta(days=14), timedelta(days=365)
-FREE_TRIES, LONGEST_WAIT, FORGET_AFTER = 5, 60, timedelta(hours=1)  # the wait is in seconds
+FREE_TRIES, FREE_TRIES_KNOWN = 5, 30  # one count, and all known browsers of one login together
+LONGEST_WAIT, FORGET_AFTER = 60, timedelta(hours=1)  # the wait is in seconds
 
 # Wrong tries by login, or by known browser: how many and the last one. Never by address: behind a tunnel
 # everybody has the same one, and a forwarded address can be made up.
@@ -61,27 +62,44 @@ def password_matches(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(found, wanted) and usable
 
 
-def _tries_key(request: Request, who: Who, name: str) -> tuple[str, str]:
-    """A browser that was logged in as `name` before has its own count, so strangers cannot make it wait."""
+def _known_browser(request: Request, who: Who, name: str, secret: str | None) -> str | None:
+    """Its id, if it was logged in as `name` with the password that is still the right one."""
     known = _read(request, f"{who}_known")
-    return ("known", known["browser"]) if known.get("name") == _keyed("name", name) else (who, name)
+    if secret and same(known.get("mark", ""), _keyed(f"{who} known", f"{name}:{secret}")):
+        return known["browser"]
+    return None
 
 
-def seconds_to_wait(request: Request, who: Who, name: str) -> int:
-    """0: this try may go on, and is counted. Otherwise it is refused and not counted."""
+def _counts(request: Request, who: Who, name: str, secret: str | None) -> dict[tuple[str, str], int]:
+    """Where a try is counted, and how many are free there. A known browser has its own count, so strangers
+    cannot make it wait."""
+    if browser := _known_browser(request, who, name, secret):
+        return {("browser", browser): FREE_TRIES, (f"{who} known", name): FREE_TRIES_KNOWN}
+    return {(who, name): FREE_TRIES}
+
+
+def seconds_to_wait(request: Request, who: Who, name: str, secret: str | None) -> int:
+    """0: this try may go on, and is counted. Otherwise it is refused and not counted.
+    secret is what the right password is stored as, None when there is no such login."""
     now = clock.now()
     with _counting:
         for old in [key for key, (_, last) in attempts.items() if last <= now - FORGET_AFTER]:
             del attempts[old]
-        key = _tries_key(request, who, name)
-        tries, last = attempts.get(key, (0, now))
-        if tries >= FREE_TRIES:
-            wait = min(2 ** min(tries - FREE_TRIES + 1, 10), LONGEST_WAIT)
-            left = (last + timedelta(seconds=wait) - now).total_seconds()
-            if left > 0:
-                return math.ceil(left)
-        attempts[key] = (tries + 1, now)
+        counts = _counts(request, who, name, secret)
+        left = max(_left(key, free, now) for key, free in counts.items())
+        if left > 0:
+            return math.ceil(left)
+        for key in counts:
+            attempts[key] = (attempts.get(key, (0, now))[0] + 1, now)
     return 0
+
+
+def _left(key: tuple[str, str], free: int, now: datetime) -> float:
+    tries, last = attempts.get(key, (0, now))
+    if tries < free:
+        return 0
+    wait = min(2 ** min(tries - free + 1, 10), LONGEST_WAIT)
+    return (last + timedelta(seconds=wait) - now).total_seconds()
 
 
 def _set(request: Request, response: Response, cookie: str, lasts: timedelta, **content) -> None:
@@ -114,12 +132,14 @@ def set_token(request: Request, response: Response, who: Who, csrf: str) -> None
 def start_session(
     request: Request, response: Response, who: Who, name: str, secret: str, person_id: int | None = None
 ) -> None:
-    """Logged in. The browser stays known after logging out, which only gives it its own count of tries."""
+    """Logged in. The browser stays known after logging out, until the password changes."""
     with _counting:
-        attempts.pop(_tries_key(request, who, name), None)
+        for key in _counts(request, who, name, secret):
+            attempts.pop(key, None)
     content = {"csrf": secrets.token_urlsafe(24), "mark": _keyed(who, secret), "id": person_id}
     _set(request, response, who, LASTS, **content)
-    known = {"name": _keyed("name", name), "browser": secrets.token_urlsafe(16)}
+    browser = _known_browser(request, who, name, secret) or secrets.token_urlsafe(16)
+    known = {"mark": _keyed(f"{who} known", f"{name}:{secret}"), "browser": browser}
     _set(request, response, f"{who}_known", KNOWN_LASTS, **known)
 
 

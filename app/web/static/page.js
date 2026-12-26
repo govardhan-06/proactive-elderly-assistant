@@ -33,7 +33,9 @@ function say(text, stopped) {
 async function refresh() {
   if (!document.hidden) {
     try {
-      const url = new URL(location.href);
+      // after a refused form the address is the form's own, which cannot be fetched
+      const menuLink = document.querySelector("nav a[aria-current]").href;
+      const url = new URL(new URL(menuLink).pathname === location.pathname ? location.href : menuLink);
       url.searchParams.delete("said");
       const answer = await fetch(url, { signal: AbortSignal.timeout(10000) });
       if (new URL(answer.url).pathname === "/login") return say("Logged out. Reload to log in again", true);
@@ -52,6 +54,15 @@ async function refresh() {
   }
   setTimeout(refresh, EVERY);
 }
+
+const at = document.getElementById("at"), late = document.getElementById("late");
+const checkHours = () => {
+  const time = at.value.slice(11, 16), { opens, closes } = at.dataset;
+  const text = time && (time < opens || time >= closes) ? `This rings outside the usual call hours, ${opens} to ${closes}.` : "";
+  if (late.textContent !== text) late.textContent = text;
+};
+at?.addEventListener("input", checkHours);
+if (at) checkHours();
 
 document.addEventListener("submit", event => {
   const form = event.target;

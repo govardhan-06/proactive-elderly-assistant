@@ -79,15 +79,24 @@ def mask(phone: str) -> str:
     return f"{digits[:2]}••• ••{digits[-3:]}"
 
 
+DATE = r"((?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4})(?!\d)(?:[T ]\d{1,2}:\d{2})?)"
+PHONE = r"\+?\d(?:[\s().,/\u2010-\u2015-]{0,4}\d){9,}"
+
+
 def hide_numbers(text: Any) -> str:
-    """Any phone number inside a text somebody said or typed."""
-    return re.sub(r"\+?\d(?:[\s().-]{0,2}\d){9,}", lambda found: mask(found[0]), str(text))
+    """Any phone number inside a text somebody said or typed. Dates stay."""
+    parts = re.split(DATE, str(text))  # every second part is a date
+    parts[::2] = [re.sub(PHONE, lambda found: mask(found[0]), part) for part in parts[::2]]
+    return "".join(parts)
 
 
 def quotes(*evidence: Any) -> list[dict]:
-    """The lines in any stored evidence that have words to show, each once."""
+    """The lines in any stored evidence that have words to show, each once. A line stands alone, in a list,
+    or under "line" or "lines"."""
     lines: dict[str, dict] = {}
     for one in evidence:
+        if isinstance(one, dict) and ("line" in one or "lines" in one):
+            one = [one.get("line"), *(one.get("lines") or [])]
         for line in one if isinstance(one, list) else [one]:
             if isinstance(line, dict) and (line.get("english") or line.get("original")):
                 english, original = line.get("english"), line.get("original")
@@ -95,6 +104,25 @@ def quotes(*evidence: Any) -> list[dict]:
                 shown = original if original and original != text else None
                 lines.setdefault(text, {"text": text, "original": shown})
     return list(lines.values())
+
+
+def notes(evidence: dict | None) -> list[str]:
+    """What an alert keeps beside its text, because the text itself is only ever our own words."""
+    found = []
+    labels = {
+        "reminder": "The reminder",
+        "claims": "They said they are",
+        "reason": "Why",
+        "asked": "Asked for",
+    }
+    for key, label in labels.items():
+        value = (evidence or {}).get(key)
+        value = "; ".join(map(str, value)) if isinstance(value, list) else value
+        if value and key == "reason" and "what" in evidence:  # a choice from the agent's fixed list
+            continue
+        if value:
+            found.append(f"{label}: {value}")
+    return found
 
 
 # ---- one errand
@@ -235,18 +263,19 @@ def _steps(e: ErrandFacts) -> list[tuple[str, str]]:
 
 
 # ---- one call
-def call_line(c: dict, consent: bool, contact: str | None) -> str:
-    """`contact` already names them and the end of the number."""
+def call_line(c: dict, contact: str | None) -> str:
+    """`contact` already names them and the end of the number. See views.CALL for the facts in `c`."""
     purpose, state, result = c["purpose"], c["state"], c["result"]
-    whom = {"ask_service": contact, "commit": contact, "tell_family": "the family phone"}.get(
-        purpose
-    ) or "her"
-    if purpose != "inbound":
+    if purpose == "inbound":
+        start = _who_called(c, contact)
+    else:
+        whom = {"ask_service": contact, "commit": contact, "tell_family": "the family phone"}.get(purpose)
+        whom = whom or "her"
         if state == "queued":
             return f"Waiting to call {whom}."
         if state in ("starting", "active"):
             return f"Calling {whom} now."
-    start = "She called." if purpose == "inbound" else f"Called {whom}."
+        start = f"Called {whom}."
     if state == "lost":
         return f"{start} No result came back, so we don't know what was said."
     if result != "connected":
@@ -254,40 +283,55 @@ def call_line(c: dict, consent: bool, contact: str | None) -> str:
         return f"{start} {reasons.get(result, 'The call did not go through.')}"
     if c["read_at"] is None:
         return f"{start} Going through what was said."
-    return " ".join([start, *_what_was_said(c, consent)])
+    return " ".join([start, *_what_was_said(c)])
 
 
-def _what_was_said(c: dict, consent: bool) -> list[str]:
+def _who_called(c: dict, contact: str | None) -> str:
+    """A stranger's call can be about her, so having her person_id does not make it hers."""
+    if c["from_her"]:
+        return "She called."
+    if contact:
+        return f"{contact}, called."
+    known = len(re.sub(r"\D", "", c["other_number"])) >= 10
+    return (
+        f"Someone on {mask(c['other_number'])} called." if known else "Someone with a hidden number called."
+    )
+
+
+def _what_was_said(c: dict) -> list[str]:
+    """From what was stored as fact. The model's reading is used only where no fact is kept."""
     reading, purpose = c["reading"] or {}, c["purpose"]
+    surely_her = reading.get("identity_confirmed") and not reading.get("handed_over")
     said = []
     if (reading.get("safety") or {}).get("fraud") == "yes":
         said.append("The call looked like a scam.")
     if purpose == "ask_service":
-        said.append(
-            {
-                "offer": "They made an offer.",
-                "answer": "They answered.",
-                "call_later": "They asked us to call later.",
-                "refused": "They could not do it.",
-            }.get((reading.get("service") or {}).get("result"), "No clear answer.")
-        )
+        result = (reading.get("service") or {}).get("result")
+        results = {
+            "answer": "They answered.",
+            "call_later": "They asked us to call later.",
+            "refused": "They could not do it.",
+        }
+        said.append("They made an offer." if c["made_offer"] else results.get(result, "No clear answer."))
     elif purpose == "commit":
         said.append(
             {
                 "confirmed": "They confirmed it.",
                 "refused": "They could not do it.",
-                "changed": "The price or time had changed, so it was not placed.",
-            }.get((reading.get("commit") or {}).get("result"), "It is not clear if it went through.")
+                "superseded": "The price or time had changed, so it was not placed.",
+            }.get(c["commitment"], "It is not clear if it went through.")
         )
+    elif purpose == "ask_elder" and c["consent_id"]:
+        said.append("She said yes.")
+    elif purpose == "ask_elder" and not surely_her:
+        said.append("We could not be sure it was her.")
     elif purpose == "ask_elder" and c["offer_id"]:
         no = (reading.get("consent") or {}).get("answer") == "no"
-        said.append("She said yes." if consent else "She said no." if no else "She did not give a clear yes.")
-    elif purpose == "ask_elder":
-        said.append("She confirmed the details." if reading.get("details_confirmed") else "")
+        said.append("She said no." if no else "She did not give a clear yes.")
+    elif purpose == "ask_elder" and c["confirmed_details"]:
+        said.append("She confirmed the details.")
     elif purpose == "tell_elder":
-        said.append(
-            "She heard the news." if reading.get("heard") or c["heard"] else "She did not hear all of it."
-        )
+        said.append("She heard the news." if c["heard"] else "The news was not heard.")
     elif purpose == "tell_family":
         said.append("Somebody listened to it." if c["heard"] else "Nobody listened to it.")
-    return [line for line in said if line]
+    return said

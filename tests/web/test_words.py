@@ -274,10 +274,10 @@ def test_the_dots_follow_the_facts(her):
 def test_a_red_alert_says_whether_the_family_was_reached(make, at, calls, phone, expected):
     at(NOW)
     her = Home(make, **({} if phone else {"family_phone": None}))
-    event = make.row("events", person_id=her.her, kind="emergency", text="She may need help", level="red")
+    event = her.event("She may need help", kind="emergency", level="red")
     for n, call in enumerate(calls, 1):
         make.conversation(her.her, "tell_family", event_id=event, **{"try": n}, **call)
-    make.row("events", person_id=her.her, kind="k", text="Later amber", level="amber")
+    her.event("Later amber", level="amber")
     first, second = views.now_page(views.Viewer(her.tx, her.her))["alerts"]
     assert first["red"] and expected in first["reached"]
     assert second["text"] == "Later amber" and second["reached"] is None
@@ -309,10 +309,117 @@ def test_a_call_about_two_things_shows_each_errand_only_its_own_part(her):
     assert entry["text"].startswith("Called her.") and entry["quotes"] == []
 
 
+def said(her, errand):
+    return card(her, errand)["timeline"][0]["text"]
+
+
+def test_a_call_says_only_what_was_stored_as_fact(her):
+    errand = her.errand()
+    call = her.heard("tell_elder", errand, {"heard": True, "handed_over": True}, heard=False)
+    assert "was not heard" in said(her, errand)
+    her.tx.execute("update conversations set heard = true where id = %s", [call])
+    assert "She heard the news." in said(her, errand)
+
+    details = her.errand(contact="One Shop")
+    call = her.heard("ask_elder", details, {"details_confirmed": True})
+    assert "confirmed" not in said(her, details)
+    her.tx.execute(
+        "update errands set confirmed_evidence = jsonb_build_object('conversation_id', %s::bigint)"
+        " where id = %s",
+        [call, details],
+    )
+    assert "She confirmed the details." in said(her, details)
+
+    asked = her.errand(contact="Two Shop")
+    no = {"consent": {"answer": "no"}, "handed_over": True}
+    her.heard("ask_elder", asked, no, offer_id=her.offer(asked))
+    assert "She said no" not in said(her, asked) and "not be sure it was her" in said(her, asked)
+
+    priced = her.errand(contact="Three Shop")
+    her.heard("ask_service", priced, {"service": {"result": "offer"}})
+    assert "They made an offer" not in said(her, priced)
+
+
+@pytest.mark.parametrize("read", ["confirmed", "changed", "refused"])
+@pytest.mark.parametrize(
+    "stored, words_",
+    [
+        ("confirmed", "They confirmed it."),
+        ("refused", "They could not do it."),
+        ("superseded", "had changed, so it was not placed"),
+        ("unknown", "not clear if it went through"),
+    ],
+)
+def test_a_commit_call_is_told_from_the_commitment(her, stored, words_, read):
+    errand = her.errand()
+    her.committed(errand, stored, reading={"commit": {"result": read}})
+    assert words_ in said(her, errand)
+
+
+def test_a_scam_read_as_a_changed_price_still_warns_about_her_details(her):
+    errand = her.errand()
+    her.committed(errand, "unknown", reading={"safety": {"fraud": "yes"}, "commit": {"result": "changed"}})
+    her.close(errand, "unknown")
+    assert "Her name and address may already have been given to Corner Shop." in shown(her, errand)
+
+
+def test_only_a_call_from_her_own_number_says_she_called(her):
+    her.make.contact(her.her, name="Corner Shop", phone="+919000055555")
+    for number in (her.phone, "+919000055555", "+919000066666"):
+        her.heard("inbound", other_number=number)
+    entries = views.history_page(views.Viewer(her.tx, her.her), 1)["entries"]
+    assert [e["it"]["text"] for e in entries] == [
+        "Someone on 90••• ••666 called.",
+        "Corner Shop, number ending 5555, called.",
+        "She called.",
+    ]
+
+
+def test_alerts_show_the_words_kept_beside_them(her):
+    line_ = {"original": "ശരി", "english": "Send money"}
+    her.event("rang", level="amber", evidence={"claims": "the new driver", "lines": [line_]})
+    her.event("missed", level="amber", evidence={"reminder": "Take the blue tablet"})
+    her.event("scam", level="amber", evidence={"line": line_, "reason": "asked for money", "asked": ["pay"]})
+    her.event("change", level="amber", evidence={"asked": "Stop everything"})
+    her.event("reason only", level="amber", evidence={"line": None, "reason": None, "asked": []})
+    empty, change, scam, missed, rang = views.now_page(views.Viewer(her.tx, her.her))["alerts"]
+    assert missed["notes"] == ["The reminder: Take the blue tablet"]
+    assert rang["notes"] == ["They said they are: the new driver"]
+    assert rang["quotes"] == scam["quotes"] == [{"text": "Send money", "original": "ശരി"}]
+    assert scam["notes"] == ["Why: asked for money", "Asked for: pay"]
+    assert change["notes"] == ["Asked for: Stop everything"]
+    assert empty["notes"] == empty["quotes"] == []
+
+
+def test_what_code_really_writes_for_a_missed_reminder_is_shown(her):
+    from app import schedules
+
+    schedules._missed(
+        her.tx, {"person_id": her.her, "text": "Take the blue tablet"}, "We could not reach her."
+    )
+    alert = views.now_page(views.Viewer(her.tx, her.her))["alerts"][0]
+    assert alert["notes"] == ["The reminder: Take the blue tablet"] and alert["time"] == "11:00 am"
+
+
+def test_alerts_leave_after_two_days_by_the_apps_clock(her, at):
+    her.event("old", level="red")
+    at("2027-01-12 10:59")
+    assert views.now_page(views.Viewer(her.tx, her.her))["alerts"]
+    at("2027-01-12 11:01")
+    assert not views.now_page(views.Viewer(her.tx, her.her))["alerts"]
+
+
 def test_phone_numbers_inside_any_text_are_hidden():
-    for number in ("+919000012345", "90000 12345", "0 90000-12345", "(90000) 12345"):
-        assert "2345" not in words.hide_numbers(f"ring {number} please")
-    assert words.hide_numbers("480 rupees by 5 on 12 January 2027") == "480 rupees by 5 on 12 January 2027"
+    numbers = "+919000012345|90000 12345|0 90000-12345|(90000) 12345|90000,12345|90000/12345|90000 - 12345"
+    numbers += "|90000–12345|9-0-0-0-0-1-2-3-4-5|90000 , 12345|+91 (0) 90000 12345"
+    for number in numbers.split("|"):
+        assert "2345" not in words.hide_numbers(f"ring {number} please"), number
+        assert "2-3" not in words.hide_numbers(number), number
+    kept = "2027-01-04 08:00|2027-01-04T08:00, 2027-01-05 09:00|04/01/2027 08:30|10, 2027-01-04 08:00"
+    kept += "|480 rupees by 5 on 12 January 2027|1,20,000|10:30, 11:30, 12:30"
+    for text in kept.split("|"):
+        assert words.hide_numbers(text) == text
+    assert words.hide_numbers("9000012345 on 2027-01-04 08:00") == "90••• ••345 on 2027-01-04 08:00"
 
 
 def test_a_pause_without_end_never_breaks_the_page(her):

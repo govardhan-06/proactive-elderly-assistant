@@ -53,7 +53,7 @@ def planted(home, name):
         dedupe_key=name,
         due_at=clock.now() + timedelta(days=1),
     )
-    make.row("events", person_id=her, kind="k", text=f"{name} alert", level="red")
+    h.event(f"{name} alert", level="red")
     return h, {"reminders": reminder, "schedules": schedule, "errands": open_errand}
 
 
@@ -147,6 +147,65 @@ def test_a_forged_known_browser_cookie_gives_nothing(home, page, at):
     for _ in range(5):
         page.log_in("family-of-anna", "wrong")
     assert page.log_in("family-of-anna").status_code == 429
+
+
+def known_as_anna(browser):
+    """A new browser that logged in as her once."""
+    one = browser()
+    assert one.log_in("family-of-anna").status_code == 303
+    return one
+
+
+def test_a_new_password_makes_every_browser_a_stranger_again(home, browser, at, live_make):
+    at("2027-01-10 11:00")
+    home("Anna")
+    old, stranger = known_as_anna(browser), browser()
+    live_make.tx.execute("update people set family_password_hash = %s", [scrypt("another")])
+    for _ in range(5):
+        stranger.log_in("family-of-anna", "wrong")
+    assert old.log_in("family-of-anna", "another").status_code == 429
+    at("2027-01-10 11:01")
+    assert old.log_in("family-of-anna", "another").status_code == 303
+    for _ in range(6):
+        stranger.log_in("family-of-anna", "wrong")
+    assert old.log_in("family-of-anna", "another").status_code == 303  # known by the new password
+
+
+def test_known_browsers_of_one_login_share_a_generous_limit(home, browser, at):
+    at("2027-01-10 11:00")
+    home("Anna")
+    many = [known_as_anna(browser) for _ in range(7)]
+    answers = [one.log_in("family-of-anna", "wrong").status_code for one in many for _ in range(5)]
+    assert answers == [401] * 30 + [429] * 5
+    at("2027-01-10 11:01")
+    assert many[-1].log_in("family-of-anna").status_code == 303
+
+
+def test_logging_in_again_keeps_the_same_known_browser(home, page):
+    home("Anna")
+    page.log_in("family-of-anna")
+    first = auth._read(page, "family_known")["browser"]
+    page.log_in("family-of-anna")
+    assert auth._read(page, "family_known")["browser"] == first
+
+
+def test_a_new_operator_password_forgets_known_browsers_too(browser, at, monkeypatch):
+    at("2027-01-10 11:00")
+
+    def log_in(who, password):
+        data = {"csrf": who.token("/operator/login"), "password": password}
+        return who.post("/operator/login", data=data, follow_redirects=False).status_code
+
+    monkeypatch.setattr(settings, "operator_password", SecretStr("made-up"))
+    old, stranger = browser(), browser()
+    assert log_in(old, "made-up") == 303
+    for _ in range(5):
+        log_in(stranger, "wrong")
+    assert log_in(old, "made-up") == 303
+    for _ in range(5):
+        log_in(stranger, "wrong")
+    monkeypatch.setattr(settings, "operator_password", SecretStr("another"))
+    assert log_in(old, "another") == 429
 
 
 def test_cookies_hold_nothing_a_password_could_be_guessed_from(home, page, monkeypatch):
