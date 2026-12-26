@@ -47,3 +47,9 @@ def transaction() -> Iterator[Tx]:
     """Commits at the end, rolls back on an exception."""
     with pool().connection() as tx:
         yield tx
+
+
+def lock_person(tx: Tx, person_id: int) -> None:
+    """One change at a time per person, until the transaction ends. Take it before any other row lock."""
+    if not tx.execute("select 1 from people where id = %s for no key update", [person_id]).fetchone():
+        raise LookupError(f"no person {person_id}")
