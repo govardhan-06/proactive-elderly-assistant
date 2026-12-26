@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "parts.html" as parts %}
+{% block title %}Operator{% endblock %}
+{% block body %}
+<header><div><h1>Operator</h1></div></header>
+<main class="wide">
+<h2>Decisions, newest first</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Decisions">
+<table>
+<thead><tr><th scope="col">When (UTC)</th><th scope="col">Person, errand</th><th scope="col">Woken by</th><th scope="col">Offered</th><th scope="col">Choice</th><th scope="col">Gate</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead>
+<tbody>
+{% for d in decisions %}
+<tr><td>{{ d.created_at.strftime("%-d %b %H:%M:%S") }}</td>
+<td>person {{ d.person_id }}{% if d.errand_id %}, errand {{ d.errand_id }}{% endif %}</td>
+<td>{{ d.reason }}, step {{ d.step }}{% if d.note %}<br>{{ d.note | hide_numbers }}{% endif %}</td>
+<td>{{ d.offered | join(", ") }}</td>
+<td><b>{{ d.tool }}</b><br><code>{{ d.arguments | tojson | forceescape | hide_numbers }}</code></td>
+<td>{% if d.allowed %}allowed{% else %}<b>refused</b>: {{ d.gate_reason | hide_numbers }}{% endif %}</td>
+<td>{% if d.latency_ms is not none %}{{ d.latency_ms }} ms{% endif %}</td>
+<td>{% if d.tokens_in is not none %}{{ d.tokens_in }} in, {{ d.tokens_out }} out{% endif %}</td>
+<td>{{ d.cost }}</td></tr>
+{% else %}<tr><td colspan="9">No decisions yet.</td></tr>
+{% endfor %}
+</tbody></table>
+</div>
+<h2>Messages from callers nobody could be matched to</h2>
+{% if unmatched %}<ul class="tl">
+{% for e in unmatched %}<li><time>{{ e.created_at.strftime("%-d %b %H:%M") }}</time><div>{% if e.level != "info" %}<span class="tag">{{ e.level }}</span> {% endif %}{{ e.text | hide_numbers }}{{ parts.quoted(e.quotes, "event-" ~ e.id, "und") }}</div></li>{% endfor %}
+</ul>{% else %}<p class="soft">None.</p>{% endif %}
+</main>
+{% endblock %}

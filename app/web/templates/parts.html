@@ -1,0 +1,58 @@
+{% macro quoted(lines, key, lang) %}
+{% for line in lines %}
+<q>{{ line.text | hide_numbers }}</q>
+{% if line.original %}<details class="original" id="{{ key }}-original-{{ loop.index }}"><summary>Show original</summary><p lang="{{ lang }}">{{ line.original | hide_numbers }}</p></details>{% endif %}
+{% endfor %}
+{% endmacro %}
+
+{% macro item_list(items) %}
+{% if items %}<ul class="items">
+{% for item in items %}
+<li>{% if item.text %}<span>{{ item.text | hide_numbers }}</span>{% endif %} <b>{{ item.became | hide_numbers }}</b>
+{% if item.type == "tell_family" and item.unverified %}<em>This came from a call using her number. Please ring her before acting on it.</em>{% endif %}</li>
+{% endfor %}
+</ul>{% endif %}
+{% endmacro %}
+
+{% macro entry(it, lang) %}
+{{ it.text | hide_numbers }}
+{% for note in it.notes %}<p class="note">{{ note | hide_numbers }}</p>{% endfor %}
+{{ quoted(it.quotes, it.key, lang) }}
+{{ item_list(it.get("items")) }}
+{% if it.cost %}<p class="soft">{{ it.cost }}</p>{% endif %}
+{% endmacro %}
+
+{% macro errand_body(card, lang, when) %}
+{% if card.why %}<p class="soft">{{ card.why | hide_numbers }}</p>{% endif %}
+<ol class="steps">
+{% for label, state in card.steps %}
+<li{% if state %} class="{{ state }}"{% endif %}>{{ label }}<span class="unseen">: {{ {"done": "done", "now": "in progress", "stop": "stopped here", "": "not started"}[state] }}</span></li>
+{% endfor %}
+</ol>
+{% if card.offer %}
+<div class="quote">
+{% if card.offer.amount %}<strong>{{ card.offer.amount }}</strong>{% elif card.offer.no_price %}<strong class="small">no price given</strong>{% endif %}
+<span>{{ card.offer.what | hide_numbers }}</span>
+<span>{{ card.offer.who }}{% if card.offer.is_new %} <span class="tag">new number</span>{% endif %}</span>
+{% if card.offer.when %}<span>{{ card.offer.when | hide_numbers }}</span>{% endif %}
+</div>
+{% endif %}
+{% if card.timeline %}
+<details class="happened" id="errand-{{ card.id }}-happened"{% if card.is_open %} open{% endif %}>
+<summary>What happened</summary>
+<ul class="tl">
+{% for it in card.timeline %}
+<li><time datetime="{{ it.at.isoformat() }}">{{ when(it.at) }}</time><div>{{ entry(it, lang) }}</div></li>
+{% endfor %}
+</ul>
+</details>
+{% endif %}
+<p class="soft cost">{{ card.cost }}</p>
+{% endmacro %}
+
+{% macro cancel(path, csrf, label, key, ask) %}
+<form method="post" action="{{ path }}"{% if ask %} data-confirm="{{ ask }}"{% endif %}>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="plain" id="{{ key }}" aria-label="{{ label | hide_numbers }}">Cancel</button>
+</form>
+{% endmacro %}

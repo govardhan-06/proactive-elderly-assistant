@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ person }}’s assistant{% endblock %}
+{% block body %}
+<a class="skip" href="#main">Skip to the page</a>
+<header><div>
+  <h1>{{ person }}’s assistant</h1>
+  <span id="updated" role="status">Updated {{ updated }}</span>
+</div></header>
+<nav aria-label="Pages"><div>
+  {% for page_name, path, label in [("now", "/", "Now"), ("plans", "/plans", "Coming up"), ("contacts", "/contacts", "Contacts"), ("history", "/history", "History")] %}
+  <a href="{{ path }}"{% if here == page_name %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</div></nav>
+<main id="main" tabindex="-1">
+{% if said %}<p class="said" role="status">{{ said }}</p>{% endif %}
+{% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
+{% block main %}{% endblock %}
+<form class="foot" method="post" action="/logout">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="link">Log out</button>
+</form>
+</main>
+<p id="news" class="unseen" role="status"></p>
+{% endblock %}

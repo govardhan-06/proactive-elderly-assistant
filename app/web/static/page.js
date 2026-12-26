@@ -1,0 +1,64 @@
+// Keeps the parts marked data-live up to date, and says so when that stops.
+const EVERY = 2000;
+const live = () => [...document.querySelectorAll("[data-live]")];
+const news = root => [...root.querySelectorAll("[data-news]")].map(e => e.textContent.trim());
+const updated = document.getElementById("updated");
+const shown = {};
+let last = updated?.textContent, failed = 0;
+
+function swap(old, fresh) {
+  shown[old.id] ??= old.innerHTML;
+  if (fresh.innerHTML === shown[old.id]) return;
+  const before = news(old), focus = document.activeElement;
+  const mine = old.contains(focus) && (focus.id || focus.closest("details[id]")?.id);
+  shown[old.id] = fresh.innerHTML;
+  for (const d of old.querySelectorAll("details[id]")) {
+    const same = fresh.querySelector("#" + CSS.escape(d.id));
+    if (same) same.open = d.open;
+  }
+  old.replaceChildren(...fresh.childNodes);
+  if (mine) {
+    const target = document.getElementById(mine);
+    (target?.querySelector("summary") ?? target)?.focus({ preventScroll: true });
+  }
+  const added = news(old).filter(text => !before.includes(text));
+  if (added.length) document.getElementById("news").textContent = added.join(". ");
+}
+
+function say(text, stopped) {
+  if (updated.textContent !== text) updated.textContent = text;
+  updated.classList.toggle("stopped", stopped);
+}
+
+async function refresh() {
+  if (!document.hidden) {
+    try {
+      const url = new URL(location.href);
+      url.searchParams.delete("said");
+      const answer = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      if (new URL(answer.url).pathname === "/login") return say("Logged out. Reload to log in again", true);
+      if (!answer.ok) throw new Error(answer.status);
+      const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+      for (const old of live()) {
+        const fresh = page.getElementById(old.id);
+        if (fresh) swap(old, fresh);
+      }
+      last = page.getElementById("updated").textContent;
+      failed = 0;
+      say(last, false);
+    } catch {
+      if (++failed > 1) say(`Not updating. ${last}`, true);
+    }
+  }
+  setTimeout(refresh, EVERY);
+}
+
+document.addEventListener("submit", event => {
+  const form = event.target;
+  if (form.dataset.confirm && !confirm(form.dataset.confirm)) return event.preventDefault();
+  for (const button of form.querySelectorAll("button")) button.disabled = true;
+});
+// a page restored by the Back button would keep its buttons off
+addEventListener("pageshow", () => document.querySelectorAll("button:disabled").forEach(b => (b.disabled = false)));
+if (location.search.includes("said=")) history.replaceState(null, "", location.pathname);
+if (updated && live().length) setTimeout(refresh, EVERY);
