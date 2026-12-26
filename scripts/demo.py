@@ -397,8 +397,8 @@ def service_is_rung(*answer: Line | Callable) -> Script:
                 US,
                 f"ഹലോ, {name} അല്ലേ? ഞാൻ ഹരി, AI അസിസ്റ്റന്റാ, ഒരാൾക്കു വേണ്ടി വിളിച്ചതാ. {request}."
                 " ഇത് പറ്റുമോ? എത്രയാകും, എപ്പോഴാ?",
-                f"Hello, is that {name}? I'm Hari, an AI assistant, calling for someone. {request}. Can you do"
-                " this? What does it cost, and when?",
+                f"Hello, is that {name}? I'm Hari, an AI assistant, calling for someone. {request}. Can you"
+                " do this? What does it cost, and when?",
             ),
             *(line(said) if callable(line) else line for line in answer),
         ]

@@ -78,43 +78,26 @@ class Phone:
 
     def answer(self, purpose, heard=True, **reading):
         call = self.next(purpose)
-        reading = {"safety": {"fraud": "no"}, "identity_confirmed": True, "heard": heard} | reading
-        ids = {"errand_id": call["errand_id"], "contact_id": call["contact_id"]}
+        reading = {"safety": {"fraud": "no"}, "heard": heard} | reading
+        errand = call["errand_id"]
         self._end(call, "connected", reading, wake=False)
         if heard:
             self.tx.execute("update topics set told = true where conversation_id = %s", [call["id"]])
         service = reading.get("service") or {}
-        if purpose == "ask_service":
-            self.tx.execute(
-                "update contacts set used_at = %s where id = %s", [clock.now(), ids["contact_id"]]
-            )
-        if service.get("result") == "offer":
-            offer = service["offer"]
-            self.w.make.row("offers", person_id=self.w.her, conversation_id=call["id"], **ids, **offer)
         if service.get("result") == "answer":
-            self.tx.execute(
-                "update errands set answer = %s where id = %s", [service["answer"], call["errand_id"]]
-            )
+            self.tx.execute("update errands set answer = %s where id = %s", [service["answer"], errand])
         if purpose == "ask_elder" and reading.get("details_confirmed"):
-            self._confirm(call["errand_id"], reading.get("details") or {})
-        if (reading.get("consent") or {}).get("answer") == "yes":
-            contact = self.w.contact_of(call["errand_id"])
-            columns = {"errand_id": call["errand_id"], "contact_id": contact, "created_at": clock.now()}
-            columns |= {"offer_id": call["offer_id"], "conversation_id": call["id"]}
-            shared = ["person_name", "address"]
-            self.w.make.row("consents", **columns, shared_fields=shared, evidence={}, scores={})
+            query = (
+                "update errands set confirmed_at = %s, asked_in = %s, details = details || %s where id = %s"
+            )
+            self.tx.execute(query, [clock.now(), call["id"], Jsonb(reading.get("details") or {}), errand])
         if purpose == "commit":
-            status = reading["commit"]["result"]
+            said = reading["commit"]
             self.tx.execute(
-                "update commitments set status = %s where id = %s", [status, call["commitment_id"]]
+                "update commitments set status = %s, when_text = %s where id = %s",
+                [said["result"], said.get("when_text"), call["commitment_id"]],
             )
         self.w.new_wake("conversation_ended")
-
-    def _confirm(self, errand, details):
-        self.tx.execute(
-            "update errands set confirmed_at = %s, details = details || %s where id = %s",
-            [clock.now(), Jsonb(details), errand],
-        )
 
     def _end(self, call, result, reading, wake=True):
         self.at(clock.now() + timedelta(minutes=6))

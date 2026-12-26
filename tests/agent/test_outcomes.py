@@ -11,23 +11,22 @@ from app.db import FOREVER
 
 
 def service(world, times=1, **reading):
-    errand = world.errand()
+    errand = world.errand(wants=None)
     for _ in range(times):
         world.answered("ask_service", errand, reading)
     return errand
 
 
-def offered(world, amount=48000, answer=None, missed=0):
-    errand = world.errand()
-    offer = world.offer(errand, amount=amount)
-    for reply in answer or []:
-        world.answered("ask_elder", errand, {"consent": {"answer": reply}}, offer_id=offer)
-    world.missed("ask_elder", errand, times=missed, offer_id=offer)
+def asked(world, answers=0, missed=0, **reading):
+    errand = world.errand(confirmed=False)
+    for _ in range(answers):
+        world.answered("ask_elder", errand, reading)
+    world.missed("ask_elder", errand, times=missed)
     return errand
 
 
 def commit_missed(world):
-    errand, _, commitment = world.committed()
+    errand, commitment = world.committed()
     world.missed("commit", errand, times=3, commitment_id=commitment)
     return errand
 
@@ -37,7 +36,6 @@ def ordered(status, **call):
 
 
 CONNECTED = {"state": "ended", "result": "connected", "read_at": "2027-01-10 05:00Z"}
-NO_PRICE = {"result": "offer", "offer": {"kind": "order", "what": "milk"}}
 FRAUD = {"safety": {"fraud": "yes"}}
 OUTCOMES = {
     "confirmed": ("done", "info", ordered("confirmed")),
@@ -48,15 +46,13 @@ OUTCOMES = {
     "commit refused": ("refused", "info", ordered("refused")),
     "commit never connected": ("unreachable", "amber", commit_missed),
     "answer only": ("answered", "info", lambda w: service(w, service={"result": "answer", "answer": "9"})),
-    "she said no": ("declined", "info", lambda w: offered(w, answer=["no"])),
-    "no clear yes": ("not_approved", "amber", lambda w: offered(w, answer=["unclear", "unclear"])),
-    "she never answered": ("not_approved", "amber", lambda w: offered(w, missed=3)),
+    "she said no": ("declined", "info", lambda w: asked(w, 1, reaction="no")),
+    "no clear yes": ("not_approved", "amber", lambda w: asked(w, 2)),
+    "she never answered": ("not_approved", "amber", lambda w: asked(w, missed=3)),
     "service refused": ("refused", "info", lambda w: service(w, service={"result": "refused"})),
     "service unclear": ("unclear", "info", lambda w: service(w, 2, service={"result": "unclear"})),
-    "no price twice": ("needs_family", "amber", lambda w: service(w, 2, service=NO_PRICE)),
     "fraud": ("fraud", "red", lambda w: service(w, **FRAUD)),
     "unsure": ("stopped_unsure", "amber", lambda w: service(w, safety={"fraud": "unsure"})),
-    "too expensive": ("needs_family", "amber", lambda w: offered(w, amount=20_000_01)),
 }
 
 
@@ -70,7 +66,7 @@ def test_outcome_and_alert_follow_from_the_facts(world, case):
 
 
 def test_outcome_unreachable_service(world):
-    errand = world.errand()
+    errand = world.errand(wants=None)
     world.missed("ask_service", errand, times=3)
     tidy.tidy(world.tx, world.wake)
     assert world.one("select outcome from errands where id = %s", errand) == "unreachable"
@@ -137,7 +133,7 @@ def test_not_now_only_moves_the_work(world, why, at, monkeypatch):
     if why == "night":
         now, until = at("2027-01-10 21:04"), morning
     elif why == "cap":
-        monkeypatch.setattr("app.config.settings.max_calls_per_person_per_day", 0)
+        monkeypatch.setattr("app.config.settings.max_spend_rs_per_day", 0)
         until = morning
     elif why == "paused":
         until = now + timedelta(hours=2)
@@ -151,7 +147,7 @@ def test_not_now_only_moves_the_work(world, why, at, monkeypatch):
         until = FOREVER
     for _ in range(2):
         _, allowed = tidy.tidy(world.tx, world.wake)
-        assert "call_service" not in [name for name, rule in allowed.by_tool.items() if rule.choices]
+        assert "commit" not in [name for name, rule in allowed.by_tool.items() if rule.choices]
     assert deferred(world) == [until]
     assert world.state().errands[0].outcome is None
     if why == "everything paused":
@@ -196,7 +192,6 @@ EXITS = {
     "change of something the errand does not have": change_of_nothing_known,
     "blocked number": blocked,
     "reminder in the past": lambda w: w.reminder_item(clock.now() - timedelta(hours=1)),
-    "address by voice": lambda w: w.memory_item("address", "x", phone=True),
     "forget what is not there": lambda w: w.item("forget", memory_id=999),
     "unknown kind of errand": lambda w: w.errand_item(kind="nothing_like_this"),
     "an errand type that was removed": lambda w: w.errand("removed", details={}),
@@ -206,7 +201,6 @@ EXITS = {
         columns={"after_errand_id": w.errand(status="closed", outcome="refused", closed_at=clock.now())}
     ),
     "a planned task of an unknown kind": lambda w: w.due_task(kind="nothing_like_this"),
-    "a new number that was never checked": lambda w: w.approved(contact_id=w.contact(used_at=None)),
 }
 
 

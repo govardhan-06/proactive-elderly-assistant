@@ -178,6 +178,8 @@ def _to_service(tx: Tx, call: dict, person: dict, errand: ErrandFacts) -> dict[s
             "may_share": request,
         }
     values = {**errand.details, "person_name": person["name"], "address": person["address"]}
+    if errand.wants not in ("order", "booking"):  # nothing is delivered and nobody comes to the house
+        del values["address"]
     share = "; ".join(filter(None, [request, _fields(kind.share_to_place, values)]))
     if errand.wants == "message":
         return said | {"brief": f"Pass this on: {request}", "may_share": share}
