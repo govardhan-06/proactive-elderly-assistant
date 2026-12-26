@@ -243,6 +243,30 @@ def test_a_red_alert_rings_family_at_night_paused_and_over_the_caps(tx, make, at
     assert may_contact(tx, her, SHOP, "tell_family", event_id=red).status == "never"
 
 
+FAMILY = "+919100000004"
+
+
+@pytest.mark.parametrize("direction", ["in", "out"])
+def test_a_family_number_cannot_be_blocked(tx, make, direction):
+    make.person(family_phone=FAMILY)
+    assert not guard.block_number(tx, FAMILY, direction, "scam")
+    assert tx.execute("select count(*) as n from blocked_numbers").fetchone()["n"] == 0
+
+
+def test_a_number_blocked_before_it_was_registered_still_gets_its_own_calls(tx, make, at):
+    guard.block_number(tx, FAMILY, "out", "scam")
+    guard.block_number(tx, SHOP, "out", "scam")
+    her = make.person(phone=SHOP, family_phone=FAMILY)
+    assert may_contact(tx, her, SHOP, "tell_elder").status == "yes"
+    at("2027-01-10 23:00")
+    red = make.row("events", person_id=her, kind="emergency", level="red", text="t")
+    assert may_contact(tx, her, FAMILY, "tell_family", event_id=red).status == "yes"
+    # the block still holds for a service, and for everybody else
+    at("2027-01-10 11:00")
+    assert may_contact(tx, her, FAMILY, "ask_service").status == "never"
+    assert may_contact(tx, make.person(), FAMILY, "tell_family").status == "never"
+
+
 # ---- settings ----
 
 

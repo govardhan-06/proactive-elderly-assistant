@@ -40,9 +40,10 @@ def worst_cost_paise(purpose: Purpose) -> int:
 
 
 def block_number(tx: Tx, number: str, direction: str, reason: str) -> bool:
-    """direction is 'in' or 'out'. False, and nothing blocked, for a registered person's number."""
+    """direction is 'in' or 'out'. False, and nothing blocked, for the number of a registered
+    person or their family: a caller can fake it, and a block would stop red alerts."""
     number = normal_number(number)
-    if tx.execute("select 1 from people where phone = %s", [number]).fetchone():
+    if tx.execute("select 1 from people where %s in (phone, family_phone)", [number]).fetchone():
         return False
     tx.execute(
         "insert into blocked_numbers (phone, direction, reason) values (%s, %s, %s) on conflict do nothing",
@@ -108,13 +109,16 @@ def _never(tx: Tx, ids: dict, purpose: Purpose) -> str | None:
         allowed = {normal_number(phone) for phone in settings.test_phones.split(",") if phone.strip()}
         if number not in allowed:
             return "not one of the test phones"
+    service = purpose in ("ask_service", "commit")
+    # a number blocked before it was registered is still hers or her family's to be rung on
     if tx.execute(
-        "select 1 from blocked_numbers where phone = %(number)s and direction = 'out'", ids
+        "select 1 from blocked_numbers where phone = %(number)s and direction = 'out' and (%(service)s or"
+        " not exists (select 1 from people where id = %(person)s and %(number)s in (phone, family_phone)))",
+        ids | {"service": service},
     ).fetchone():
         return "that number is blocked"
-    if purpose in ("ask_service", "commit"):
-        if tx.execute("select 1 from people where phone = %(number)s", ids).fetchone():
-            return "that number belongs to a registered person"
+    if service and tx.execute("select 1 from people where phone = %(number)s", ids).fetchone():
+        return "that number belongs to a registered person"
     if ids["errand"] is not None:
         made = tx.execute(
             "select count(*) as n from conversations where errand_id = %(errand)s and purpose <> 'inbound'"
