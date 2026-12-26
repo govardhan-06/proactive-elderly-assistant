@@ -1,0 +1,41 @@
+[project]
+name = "proactive-elderly-assistant"
+version = "0.1.0"
+description = "A proactive personal assistant for elderly people"
+readme = "README.md"
+requires-python = "==3.12.*"
+dependencies = [
+  "celery[redis]",
+  "fastapi",
+  "httpx",
+  "itsdangerous",
+  "jinja2",
+  "langchain-sarvam>=0.2.1",
+  "langgraph>=1.3,<1.4",
+  "psycopg[binary,pool]",
+  "pydantic-settings",
+  "python-multipart",
+  "sarvamai>=0.1.43",
+  "uvicorn",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["uv_build>=0.9"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "app"
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["app/contracts.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

@@ -1,0 +1,63 @@
+name: elder-assistant
+
+x-app: &app
+  build: .
+  image: elder-assistant
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql://assistant:assistant@postgres:5432/assistant
+    REDIS_URL: redis://redis:6379/0
+    LANGSMITH_TRACING: "false"
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  web:
+    <<: *app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/healthz', timeout=5)"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
+
+  worker:
+    <<: *app
+    command: celery -A app.tasks worker --concurrency 2 --loglevel info
+
+  beat:
+    <<: *app
+    command: celery -A app.tasks beat --schedule /tmp/celerybeat-schedule --loglevel info
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: assistant
+      POSTGRES_PASSWORD: assistant
+      POSTGRES_DB: assistant
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./app/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      # over TCP: the first-start server that loads the schema listens on the socket only
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "assistant"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6380:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres:

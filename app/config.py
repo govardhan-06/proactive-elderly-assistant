@@ -1,0 +1,63 @@
+"""Settings, read from the environment only. Compose and `uv run --env-file` load .env."""
+
+from datetime import time
+from typing import Literal
+
+from pydantic import SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_ignore_empty=True, extra="ignore", hide_input_in_errors=True)
+
+    database_url: str = "postgresql://assistant:assistant@localhost:5433/assistant"
+    redis_url: str = "redis://localhost:6380/0"
+
+    dial_mode: Literal["fake", "test_phones", "open"] = "fake"
+    test_phones: str = ""  # comma-separated
+    max_calls_per_person_per_day: int = 30
+    max_calls_per_errand: int = 10  # the last one is kept for telling her
+    max_spend_rs_per_person_per_day: int = 300
+    max_spend_rs_per_day: int = 300  # all people together
+    max_amount_rs: int = 20000
+    max_unprompted_per_day: int = 2  # per person
+    call_hours: str = "08:00-21:00"  # in the person's timezone
+    clock_offset_hours: float = 0
+
+    sarvam_voice_api_key: SecretStr = SecretStr("")
+    sarvam_api_key: SecretStr = SecretStr("")
+    sarvam_org_id: str = ""
+    sarvam_workspace_id: str = ""
+    sarvam_connection_id: str = ""
+    sarvam_phone_number: str = ""
+    elder_app_id: str = ""
+    elder_app_version: str = ""
+    connector_app_id: str = ""
+    connector_app_version: str = ""
+    inbound_webhook_secret: SecretStr = SecretStr("")
+    voice_tool_secret: SecretStr = SecretStr("")
+    public_url: str = ""
+    session_secret: SecretStr = SecretStr("")
+    operator_password: SecretStr = SecretStr("")
+
+    @property
+    def call_window(self) -> tuple[time, time]:
+        start, end = self.call_hours.split("-")
+        return time.fromisoformat(start.strip()), time.fromisoformat(end.strip())
+
+    @field_validator("call_hours")
+    @classmethod
+    def _hours_make_sense(cls, value: str) -> str:
+        start, end = value.split("-")
+        if time.fromisoformat(start.strip()) >= time.fromisoformat(end.strip()):
+            raise ValueError("CALL_HOURS must look like 08:00-21:00 and end after it starts")
+        return value
+
+    @model_validator(mode="after")
+    def _real_clock_for_real_calls(self):
+        if self.clock_offset_hours and self.dial_mode == "open":
+            raise ValueError("CLOCK_OFFSET_HOURS cannot be set with DIAL_MODE=open")
+        return self
+
+
+settings = Settings()
