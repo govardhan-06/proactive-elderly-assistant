@@ -576,9 +576,14 @@ def _correct(tx: Tx, conv: dict, status: str) -> None:
     # only one errand may be open per contact: if she has started another, this one keeps just the name
     name = {"contact_name": errand["contact"]} if errand["busy"] else {}
     tx.execute(
-        "update errands set status = 'open', outcome = null, closed_at = null, details = details || %s,"
+        "update errands set status = 'open', outcome = %s, closed_at = null, details = details || %s,"
         " contact_id = case when %s then null else contact_id end where id = %s",
-        [Jsonb(name), errand["busy"], errand["id"]],
+        [
+            "unreachable" if status == "not_placed" else None,  # or an old yes would start it all again
+            Jsonb(name),
+            errand["busy"],
+            errand["id"],
+        ],
     )
     result = {
         "confirmed": "it did go through",
@@ -873,6 +878,10 @@ def _she_thought_again(tx: Tx, conv: dict) -> bool:
         kind, text = "changed", "it starts again with her change"
     else:
         return False
+    tx.execute(  # the page may have been told that it was too late
+        "update items set status = 'handled', data = data - 'answer' where id = any(%s)",
+        [[row["id"] for row in asked]],
+    )
     text = f"{_contact_name(tx, conv)} did not answer, so nothing was ordered, booked or sent, and {text}."
     actions.record_event(tx, person_id, kind, text, errand_id=errand_id, conversation_id=conv["id"])
     return True
@@ -889,7 +898,6 @@ def _start_again(tx: Tx, person_id: int, errand_id: int, kind_name: str, updates
         and mentions(request_text(kind, details), state.private_values(tx, person_id))
     ):  # as the agent does for any change: personal words need her yes before anyone hears them
         tx.execute("update errands set has_personal = true, yes_first = true where id = %s", [new_id])
-    tx.execute("update items set status = 'handled' where id = any(%s)", [[row["id"] for row in updates]])
 
 
 # ---- did our own side say something private? ---------------------------------------

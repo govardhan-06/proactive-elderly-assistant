@@ -73,6 +73,7 @@ def test_an_order_she_cancelled_while_it_rang_is_never_placed(
     assert desk.one("select status, outcome from errands") == {"status": "closed", "outcome": "cancelled"}
     assert desk.one("select status from commitments")["status"] == "not_placed"
     assert len(desk.events("cancelled")) == 1
+    assert desk.count("items", "status <> 'handled' or data ? 'answer'") == 0  # nothing still says "maybe"
 
 
 @pytest.mark.parametrize("agent_first", [True, False])
@@ -92,7 +93,7 @@ def test_an_order_she_changed_while_it_rang_starts_again_without_the_old_yes(
     old, new = desk.tx.execute("select * from errands order by id").fetchall()
     assert (old["outcome"], new["replaces_errand_id"], new["confirmed_at"]) == ("cancelled", old["id"], None)
     assert new["details"] == old["details"] | {"quantity": "3 strips"}
-    assert desk.count("items", "status = 'open'") == 0
+    assert desk.count("items", "status <> 'handled' or data ? 'answer'") == 0
 
 
 def test_a_change_from_a_suspicious_call_or_before_her_yes_does_not_stop_an_order(desk, at):
@@ -139,6 +140,7 @@ def tell_calls(desk):
     return [row["id"] for row in rows]
 
 
+@pytest.mark.parametrize("found", ["2027-01-10 12:00", "2027-01-11 10:00"])  # her yes still counts, or not
 @pytest.mark.parametrize(
     "result, said, outcome",
     [
@@ -148,8 +150,9 @@ def tell_calls(desk):
     ],
 )
 def test_a_late_result_corrects_what_she_was_told_once(
-    desk, wakes, lost, fake_channel, result, said, outcome
+    desk, at, wakes, lost, fake_channel, result, said, outcome, found
 ):
+    at(found)
     ends(desk, lost, result)
     desk.finish(lost, reading(commit=said) if said else None)
     wakes("tell_elder")
