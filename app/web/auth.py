@@ -18,7 +18,11 @@ from app.config import settings
 
 log = logging.getLogger(__name__)
 
-Who = Literal["family", "operator"]
+Who = Literal["family", "provider", "operator"]
+STORED = {  # where the password of a signed-in account is, by the id in its session
+    "family": "select family_password_hash as hash from people where id = %s",
+    "provider": "select password_hash as hash from providers where id = %s",
+}
 LASTS, KNOWN_LASTS = timedelta(days=14), timedelta(days=365)
 FREE_TRIES, FREE_TRIES_KNOWN = 5, 30  # one count, and all known browsers of one login together
 LONGEST_WAIT, FORGET_AFTER = 60, timedelta(hours=1)  # the wait is in seconds
@@ -46,6 +50,12 @@ def _signer() -> URLSafeSerializer:
 def _keyed(purpose: str, text: str) -> str:
     """Only this server can work it out, so a cookie holding it does not help to guess `text`."""
     return hmac.new(_secret().encode(), f"{purpose}:{text}".encode(), hashlib.sha256).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    key = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
+    return f"scrypt${salt.hex()}${key.hex()}"
 
 
 def password_matches(password: str, stored: str | None) -> bool:
@@ -125,18 +135,18 @@ def _read(request: Request, cookie: str) -> dict:
 
 
 def set_token(request: Request, response: Response, who: Who, csrf: str) -> None:
-    """For the login form: a session without a mark is not logged in."""
+    """For the login and sign-up forms: a session without a mark is not logged in."""
     _set(request, response, who, LASTS, csrf=csrf)
 
 
 def start_session(
-    request: Request, response: Response, who: Who, name: str, secret: str, person_id: int | None = None
+    request: Request, response: Response, who: Who, name: str, secret: str, row_id: int | None = None
 ) -> None:
     """Logged in. The browser stays known after logging out, until the password changes."""
     with _counting:
         for key in _counts(request, who, name, secret):
             attempts.pop(key, None)
-    content = {"csrf": secrets.token_urlsafe(24), "mark": _keyed(who, secret), "id": person_id}
+    content = {"csrf": secrets.token_urlsafe(24), "mark": _keyed(who, secret), "id": row_id}
     _set(request, response, who, LASTS, **content)
     browser = _known_browser(request, who, name, secret) or secrets.token_urlsafe(16)
     known = {"mark": _keyed(f"{who} known", f"{name}:{secret}"), "browser": browser}
@@ -159,22 +169,38 @@ def _go(where: str) -> HTTPException:
     return HTTPException(303, headers={"Location": where})
 
 
-def family(request: Request) -> dict:
-    """The session of a logged-in family member. Its id is the only person this request may touch."""
-    session = read_cookie(request, "family")
+def signed_in(request: Request, who: Who) -> dict | None:
+    """The session of a family member or a provider. Its id is the only person or provider it may touch."""
+    session = read_cookie(request, who)
     if session.get("mark"):
         with db.transaction() as tx:
-            person = tx.execute(
-                "select family_password_hash as hash from people where id = %s", [session["id"]]
-            ).fetchone()
-        if person and person["hash"] and same(session["mark"], _keyed("family", person["hash"])):
+            row = tx.execute(STORED[who], [session["id"]]).fetchone()
+        if row and row["hash"] and same(session["mark"], _keyed(who, row["hash"])):
             return session
+    return None
+
+
+def family(request: Request) -> dict:
+    if session := signed_in(request, "family"):
+        return session
     raise _go("/login")
 
 
 def family_form(session: Annotated[dict, Depends(family)], csrf: Annotated[str, Form()] = "") -> dict:
     if not token_matches(session, csrf):
         raise _go("/?said=old_page")
+    return session
+
+
+def provider(request: Request) -> dict:
+    if session := signed_in(request, "provider"):
+        return session
+    raise _go("/login")
+
+
+def provider_form(session: Annotated[dict, Depends(provider)], csrf: Annotated[str, Form()] = "") -> dict:
+    if not token_matches(session, csrf):
+        raise _go("/provider?said=old_page")
     return session
 
 

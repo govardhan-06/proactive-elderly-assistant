@@ -1,4 +1,4 @@
-"""The family page and the operator page. Nothing here can record her yes: a request only asks for work."""
+"""The website: the front page, both sign-ups, and the pages of families, providers and the operator."""
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -8,8 +8,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from psycopg.errors import UniqueViolation
 
-from app import actions, clock, db
+from app import actions, clock, db, providers
 from app.config import settings
 from app.contracts import ReminderDraft
 from app.numbers import BadNumber, normal_number
@@ -29,11 +30,16 @@ HEADERS = {
 }
 SAID = {  # shown once after a form; the address only carries the name
     "asked": "Sent. The assistant will start on it within a minute.",
-    "contact": "Contact saved.",
+    "contact": "Number saved.",
+    "joined": f"You’ve joined. Keep your phone near: {words.FOR_SERVICES} rings you when somebody nearby"
+    " needs you.",
+    "details": "Your details are saved.",
+    "open": "You are taking requests again.",
+    "shut": "You are not rung about new requests until you switch this on again.",
     "reminder": "Reminder added.",
     "late_reminder": "Reminder added. It rings at the time you chose, which is outside the usual call hours.",
     "reminder_cancelled": "Reminder cancelled.",
-    "schedule_cancelled": "Cancelled. The assistant will look at that errand again.",
+    "schedule_cancelled": "Cancelled. The assistant will look at that request again.",
     "errand_cancelled": "Cancelled. Nothing will be ordered, booked or sent.",
     "maybe_done": "This may already have gone through, so nothing was changed. Please check with them.",
     "paused": "Paused. Only urgent alerts still ring the family phone.",
@@ -43,14 +49,30 @@ SAID = {  # shown once after a form; the address only carries the name
     "gone": "That was already finished or cancelled. Nothing was changed.",
     "old_page": "That page was out of date. Nothing was changed. Please try again.",
 }
+HOME = {"family": "/", "provider": "/provider"}
 TOO_FAST = "Too many tries. Please wait {} seconds and try again."
 
 router = APIRouter()
 templates = Jinja2Templates(FOLDER / "templates")
-templates.env.filters |= {"hide_numbers": words.hide_numbers, "mask": words.mask}
+templates.env.filters |= {
+    "hide_numbers": words.hide_numbers,
+    "mask": words.mask,
+    "readable": words.readable,
+    "capital": words.capital,
+}
+templates.env.globals |= {
+    "brand": words.NAME,
+    "brand_local": words.NAME_LOCAL,
+    "for_people": words.FOR_PEOPLE,
+    "for_services": words.FOR_SERVICES,
+    "our_number": lambda: words.readable(settings.sarvam_phone_number),
+    "kinds": {kind: label for kind, (label, _) in providers.KINDS.items()},
+}
 
 Family = Annotated[dict, Depends(auth.family)]
 FamilyForm = Annotated[dict, Depends(auth.family_form)]
+Provider = Annotated[dict, Depends(auth.provider)]
+ProviderForm = Annotated[dict, Depends(auth.provider_form)]
 OperatorForm = Annotated[dict, Depends(auth.operator_form)]
 Text = Annotated[str, Form()]
 
@@ -82,7 +104,7 @@ def person_page(
     content = {
         "now": views.now_page,
         "plans": views.plans_page,
-        "contacts": views.contacts_page,
+        "places": views.places_page,
         "history": views.history_page,
     }[name](v, *args)
     return show(
@@ -92,6 +114,9 @@ def person_page(
         here=name,
         csrf=session["csrf"],
         person=v.person["name"],
+        person_id=v.id,
+        called=v.person["called"] or v.person["name"],
+        family=views.looked_after(v),
         lang=v.lang,
         updated=words.clock_time(v.now),
         stopped=views.stopped_line(tx, v.now),
@@ -110,21 +135,32 @@ def login_form(request: Request) -> HTMLResponse:
 
 @router.post("/login")
 def log_in(request: Request, login: Text = "", password: Text = "", csrf: Text = ""):
-    login = clean(login)[:200]
+    login = _login_name(login)
     if not auth.token_matches(auth.read_cookie(request, "family"), csrf):
         return _login_page(request, "family", SAID["old_page"], 400)
     with db.transaction() as tx:
-        person = tx.execute(
-            "select id, family_password_hash as hash from people where family_login = %s", [login]
-        ).fetchone()
-    stored = person and person["hash"]
-    if wait := auth.seconds_to_wait(request, "family", login, stored):
+        accounts = tx.execute(  # one phone may be the login of a family and of a provider
+            "(select 'family' as who, id, family_password_hash as hash from people where family_login = %s"
+            " order by id limit 1) union all select 'provider', id, password_hash from providers"
+            " where phone = %s",
+            [login, login],
+        ).fetchall() or [{"who": "family", "id": None, "hash": None}]
+    first = accounts[0]
+    if wait := auth.seconds_to_wait(request, first["who"], login, first["hash"]):
         return _login_page(request, "family", TOO_FAST.format(wait), 429)
-    if not auth.password_matches(password[:1000], stored):
-        return _login_page(request, "family", "The login and password do not match.", 401)
-    answer = RedirectResponse("/", 303, HEADERS)
-    auth.start_session(request, answer, "family", login, stored, person["id"])
-    return answer
+    for found in accounts:
+        if auth.password_matches(password[:1000], found["hash"]):
+            answer = RedirectResponse(HOME[found["who"]], 303, HEADERS)
+            auth.start_session(request, answer, found["who"], login, found["hash"], found["id"])
+            return answer
+    return _login_page(request, "family", "The phone number and password do not match.", 401)
+
+
+def _login_name(typed: str) -> str:
+    try:
+        return normal_number(clean(typed))
+    except BadNumber:  # logins made before the phone number was the login
+        return clean(typed)[:200]
 
 
 @router.post("/logout")
@@ -135,17 +171,254 @@ def log_out(session: FamilyForm):
 
 
 def _login_page(request: Request, who: auth.Who, problem: str = "", status_code: int = 200) -> HTMLResponse:
-    session = auth.read_cookie(request, who)
+    return _open_form(request, "login", who, problem, status_code, who=who)
+
+
+def _open_form(
+    request: Request, page: str, account: auth.Who, problem: str = "", status_code: int = 200, **context: Any
+) -> HTMLResponse:
+    """A form for somebody who may not be signed in yet: its token is in a cookie without a mark."""
+    session = auth.read_cookie(request, account)
     csrf = session.get("csrf") or auth.secrets.token_urlsafe(24)
-    answer = show(request, "login", status_code, who=who, csrf=csrf, problem=problem)
+    answer = show(request, page, status_code, csrf=csrf, problem=problem, **context)
     if not session:
-        auth.set_token(request, answer, who, csrf)
+        auth.set_token(request, answer, account, csrf)
+    return answer
+
+
+# ---- signing up
+FIELDS = {  # what each answer is called in a message, how long it may be, and whether it is needed
+    "name": ("the name", 100, True),
+    "called": ("what you call them", 40, False),
+    "address": ("their home address", 300, True),
+    "area": ("their town or area", 100, True),
+    "family_name": ("your name", 100, True),
+    "areas": ("the areas you serve", 300, True),
+    "hours": ("your opening hours", 100, False),
+}
+
+
+def _check(typed: dict[str, str], password: str | None = None) -> tuple[dict[str, str], str]:
+    """The answers as they are stored, phone numbers in their one form, and the first thing wrong with them.
+    password: only when one is chosen on this form."""
+    form, problems = {name: clean(value) for name, value in typed.items()}, []
+    for name, value in form.items():
+        if name in ("phone", "family_phone"):
+            try:
+                form[name] = normal_number(value)
+            except BadNumber as error:
+                problems.append(f"That phone number cannot be used: {error}.")
+        elif name == "language" and value not in words.LANG:
+            problems.append("Please choose the language they speak.")
+        elif name == "kind" and value not in providers.KINDS:
+            problems.append("Please choose what you do.")
+        elif name in FIELDS:
+            label, longest, needed = FIELDS[name]
+            if needed and not value:
+                problems.append(f"Please fill in {label}.")
+            elif len(value) > longest:
+                problems.append(f"Please keep {label} under {longest} characters.")
+    if password is not None and not 8 <= len(password) <= 1000:
+        problems.append("Please choose a password of at least 8 characters.")
+    return form, next(iter(problems), "")
+
+
+@router.get("/join/family")
+def join_family_form(request: Request):
+    return _join_family_page(request)
+
+
+def _join_family_page(request: Request, problem: str = "", form: dict | None = None) -> HTMLResponse:
+    another = auth.signed_in(request, "family") is not None
+    context = {"form": form or {}, "languages": list(words.LANG), "another": another}
+    return _open_form(request, "join_family", "family", problem, 400 if problem else 200, **context)
+
+
+@router.post("/join/family")
+def join_family(
+    request: Request,
+    name: Text = "",
+    called: Text = "",
+    phone: Text = "",
+    language: Text = "",
+    address: Text = "",
+    area: Text = "",
+    family_name: Text = "",
+    family_phone: Text = "",
+    password: Text = "",
+    csrf: Text = "",
+):
+    """Adds a person, and the family member too when nobody is signed in. Then the person is rung."""
+    typed = {"name": name, "called": called, "phone": phone, "language": language}
+    typed |= {"address": address, "area": area}
+    session = auth.signed_in(request, "family")
+    if session is None:
+        typed |= {"family_name": family_name, "family_phone": family_phone}
+    form, problem = _check(typed, None if session else password)
+    if not auth.token_matches(auth.read_cookie(request, "family"), csrf):
+        problem = SAID["old_page"]
+    if problem:
+        return _join_family_page(request, problem, typed)
+    try:
+        with db.transaction() as tx:
+            row = _add_person(tx, form, session and session["id"], password)
+    except UniqueViolation:
+        return _join_family_page(request, "Somebody already looks after that phone number.", typed)
+    if row is None:
+        problem = "Your phone number is already signed up. Please log in to add another person."
+        return _join_family_page(request, problem, typed)
+    answer = RedirectResponse("/", 303, HEADERS)
+    auth.start_session(request, answer, "family", row["family_login"], row["family_password_hash"], row["id"])
+    return answer
+
+
+def _add_person(tx: db.Tx, form: dict, same_family_as: int | None, password: str) -> dict | None:
+    """None: that family member has a login already, and is not signed in."""
+    if same_family_as:
+        family = tx.execute(
+            "select family_name, family_phone, family_login, family_password_hash from people where id = %s",
+            [same_family_as],
+        ).fetchone()
+    else:
+        login = form["family_phone"]
+        if tx.execute("select 1 from people where family_login = %s", [login]).fetchone():
+            return None
+        family = {"family_login": login, "family_password_hash": auth.hash_password(password)}
+    row = tx.execute(
+        "insert into people (name, called, phone, language, address, area, family_name, family_phone,"
+        " family_login, family_password_hash) values (%(name)s, nullif(%(called)s, ''), %(phone)s,"
+        " %(language)s, %(address)s, %(area)s, %(family_name)s, %(family_phone)s, %(family_login)s,"
+        " %(family_password_hash)s) returning *",
+        form | family,
+    ).fetchone()
+    hello = (
+        f"{row['family_name'] or 'Their family'} has set up this phone helper, and they can ring this number"
+        " whenever they need something: a shop, a repair, a visit or anything else."
+    )
+    # not by the family: such a reminder may ring at night
+    draft = ReminderDraft(text=hello, at=clock.now())
+    actions.add_reminder(tx, row["id"], draft, created_by="agent")
+    return row
+
+
+@router.post("/switch")
+def switch_person(request: Request, session: FamilyForm, person: Text = ""):
+    """To another person the same login looks after, or to the form that adds one."""
+    if person == "another":
+        return RedirectResponse("/join/family", 303, HEADERS)
+    answer = RedirectResponse("/", 303, HEADERS)
+    with db.transaction() as tx:
+        row = tx.execute(
+            "select o.id, o.family_login as login, o.family_password_hash as hash from people p"
+            " join people o on o.family_login = p.family_login where p.id = %s and o.id::text = %s",
+            [session["id"], person],
+        ).fetchone()
+    if row:
+        auth.start_session(request, answer, "family", row["login"], row["hash"], row["id"])
+    return answer
+
+
+@router.get("/join/provider")
+def join_provider_form(request: Request):
+    return _open_form(request, "join_provider", "provider", form={})
+
+
+@router.post("/join/provider")
+def join_provider(
+    request: Request,
+    name: Text = "",
+    kind: Text = "",
+    phone: Text = "",
+    areas: Text = "",
+    hours: Text = "",
+    password: Text = "",
+    csrf: Text = "",
+):
+    typed = {"name": name, "kind": kind, "phone": phone, "areas": areas, "hours": hours}
+    form, problem = _check(typed, password)
+    if not auth.token_matches(auth.read_cookie(request, "provider"), csrf):
+        problem = SAID["old_page"]
+    if not problem:
+        form["hash"] = auth.hash_password(password)
+        with db.transaction() as tx:
+            row = tx.execute(
+                "insert into providers (name, kind, phone, areas, hours, password_hash) values (%(name)s,"
+                " %(kind)s, %(phone)s, %(areas)s, %(hours)s, %(hash)s) on conflict (phone) do nothing"
+                " returning id",
+                form,
+            ).fetchone()
+        if row:
+            answer = go("/provider", "joined")
+            auth.start_session(request, answer, "provider", form["phone"], form["hash"], row["id"])
+            return answer
+        problem = "That phone number has already joined. Please log in."
+    return _open_form(request, "join_provider", "provider", problem, 400, form=typed)
+
+
+# ---- the provider's own page
+@router.get("/provider")
+def provider_page(request: Request, session: Provider):
+    return _provider_page(request, session, "requests")
+
+
+@router.get("/provider/details")
+def provider_details(request: Request, session: Provider):
+    return _provider_page(request, session, "details")
+
+
+def _provider_page(
+    request: Request, session: dict, here: str, problem: str = "", form: dict | None = None
+) -> HTMLResponse:
+    with db.transaction() as tx:
+        content = views.provider_page(tx, session["id"])
+    content |= {"here": here, "csrf": session["csrf"], "form": form or content["provider"]}
+    return show(request, "provider", 400 if problem else 200, problem=problem, **content)
+
+
+@router.post("/provider/details")
+def change_provider(
+    request: Request,
+    session: ProviderForm,
+    name: Text = "",
+    kind: Text = "",
+    phone: Text = "",
+    areas: Text = "",
+    hours: Text = "",
+):
+    typed = {"name": name, "kind": kind, "phone": phone, "areas": areas, "hours": hours}
+    form, problem = _check(typed)
+    if not problem:
+        try:
+            with db.transaction() as tx:
+                providers.change(tx, form | {"id": session["id"]})
+            return go("/provider/details", "details")
+        except UniqueViolation:
+            problem = "Another shop or service has already joined with that phone number."
+    return _provider_page(request, session, "details", problem, typed)
+
+
+@router.post("/provider/open")
+def open_or_shut(session: ProviderForm, is_open: Text = ""):
+    with db.transaction() as tx:
+        tx.execute("update providers set is_open = %s where id = %s", [is_open == "yes", session["id"]])
+    return go("/provider", "open" if is_open == "yes" else "shut")
+
+
+@router.post("/provider/logout")
+def log_out_provider(session: ProviderForm):
+    answer = RedirectResponse("/login", 303, HEADERS)
+    answer.delete_cookie("provider")
     return answer
 
 
 # ---- pages
 @router.get("/")
-def now_page(request: Request, session: Family):
+def front_page(request: Request):
+    session = auth.signed_in(request, "family")
+    if session is None:
+        if auth.signed_in(request, "provider"):
+            return RedirectResponse(HOME["provider"], 303, HEADERS)
+        return show(request, "front")
     with db.transaction() as tx:
         return person_page(request, session, "now", tx)
 
@@ -156,10 +429,10 @@ def plans_page(request: Request, session: Family):
         return person_page(request, session, "plans", tx)
 
 
-@router.get("/contacts")
-def contacts_page(request: Request, session: Family):
+@router.get("/places")
+def places_page(request: Request, session: Family):
     with db.transaction() as tx:
-        return person_page(request, session, "contacts", tx)
+        return person_page(request, session, "places", tx)
 
 
 @router.get("/history")
@@ -189,15 +462,15 @@ def ask(request: Request, session: FamilyForm, text: Text = ""):
     return go("/", "asked")
 
 
-@router.post("/contacts")
+@router.post("/places")
 def add_contact(request: Request, session: FamilyForm, name: Text = "", phone: Text = "", kind: Text = ""):
     form = {"name": clean(name), "phone": clean(phone), "kind": clean(kind)}
     with db.transaction() as tx:
         if problem := _contact_problem(tx, session["id"], **form):
-            return person_page(request, session, "contacts", tx, problem=problem, form=form)
+            return person_page(request, session, "places", tx, problem=problem, form=form)
         kind = form["kind"].lower() or "other"
         actions.add_contact(tx, session["id"], form["name"], form["phone"], source="family", kind=kind)
-    return go("/contacts", "contact")
+    return go("/places", "contact")
 
 
 def _contact_problem(tx: db.Tx, person_id: int, name: str, phone: str, kind: str) -> str:

@@ -9,7 +9,6 @@ from app.contracts import (
     Change,
     CommitReply,
     ErrandDraft,
-    Found,
     Item,
     ReminderDraft,
     ServiceReply,
@@ -113,15 +112,6 @@ def test_how_much_is_it_orders_nothing(story):
     assert "Rose Lane" not in str(story.calls[0].variables)
 
 
-def test_only_a_missing_shop_is_asked_for_and_then_it_is_ordered(story):
-    story.asks(errand())
-    story.answers_with("ask_details", contact_phone=NEW, details={"contact_name": "City Pharmacy"})
-    story.answers_with("commit", commit=DONE)
-    story.answers_with("tell_elder", heard=True)
-    story.settle()
-    assert outcomes(story) == ["done"] and story.calls[1].to_number == NEW
-
-
 def test_a_wrong_number_orders_nothing(story):
     story.asks(errand(contact=story.contact("Shop")), wrong_person=True)
     story.settle()
@@ -191,23 +181,17 @@ def test_two_wishes_in_one_sentence_make_one_errand_and_one_reminder(story):
     assert story.one("select count(*) from reminders") == 1
 
 
-def test_find_me_a_plumber_rings_the_one_it_found(story, fake_finder):
-    fake_finder.found = [Found(name="City Plumbers", phone=NEW, text="plumber", source_url="https://x.test")]
+def test_find_me_a_plumber_rings_one_who_signed_up_nearby(story):
+    story.rows(
+        "insert into providers (name, kind, phone, areas, password_hash)"
+        " values ('City Plumbers', 'plumber', %s, 'Kochi', 'x') returning id",
+        NEW,
+    )
     story.asks(errand("general", contact_name="a plumber"))
     story.answers_with("commit", commit=DONE)
     story.answers_with("tell_elder", heard=True)
     story.settle()
     assert story.calls[0].to_number == NEW and outcomes(story) == ["done"]
-
-
-def test_find_me_a_plumber_with_no_search_is_left_to_her_family(story):
-    story.asks(errand("general", contact_name="a plumber"))
-    story.answers_with("ask_details")
-    story.answers_with("ask_details")
-    story.answers_with("tell_elder", heard=True)
-    story.settle()
-    assert outcomes(story) == ["needs_family"]
-    assert story.one("select level from events where kind = 'needs_family'") == "amber"
 
 
 def test_the_driver_hears_the_new_time_only_after_the_appointment_is_moved(story):

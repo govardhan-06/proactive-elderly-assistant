@@ -1,13 +1,10 @@
-import getpass
-import hashlib
 import importlib.util
 import json
-import re
 from pathlib import Path
 
 import pytest
 
-from app import db, results
+from app import results
 from app.config import settings
 from app.contracts import ConversationResult
 
@@ -90,29 +87,3 @@ def test_a_paused_system_places_no_test_call(call, fake_channel, live_make, caps
     assert "paused" in capsys.readouterr().err
     assert fake_channel.sent == []
     assert live_make.tx.execute("select state from conversations").fetchone()["state"] == "cancelled"
-
-
-ADD = ["--name", "A", "--phone", "90000 00001", "--language", "Malayalam", "--family-phone", "9000000002"]
-
-
-def test_a_person_is_added_with_a_family_login(live_make, fake_channel, monkeypatch, capsys):
-    monkeypatch.setattr(getpass, "getpass", lambda _: "a long password")
-    script = load("add_person")
-    assert script.main([*ADD, "--family-login", "fam", "--called", "Achan"]) == 0
-    with db.transaction() as tx:
-        row = tx.execute("select * from people").fetchone()
-    assert (row["phone"], row["family_phone"], row["language"]) == (NUMBER, "+919000000002", "Malayalam")
-    assert row["called"] == "Achan"
-    scheme, salt, key = row["family_password_hash"].split("$")
-    expected = hashlib.scrypt(b"a long password", salt=bytes.fromhex(salt), n=16384, r=8, p=1)
-    assert (scheme, key) == ("scrypt", expected.hex())
-    assert script.main(ADD) == 2
-    output = capsys.readouterr()
-    assert "already" in output.err
-    assert "900000" not in output.out + output.err and "a long password" not in output.out + output.err
-
-
-def test_every_language_of_the_schema_can_be_chosen():
-    schema = (ROOT / "app/schema.sql").read_text()
-    allowed = re.findall(r"'(\w+)'", re.search(r"language in \((.*?)\)", schema)[1])
-    assert sorted(load("add_person").LANGUAGES) == sorted(allowed)

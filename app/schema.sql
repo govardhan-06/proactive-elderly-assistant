@@ -12,8 +12,19 @@ create table people (
   family_name text, family_relation text,
   family_phone text check (family_phone ~ '^\+91\d{10}$'),
   family_language text not null default 'English',
-  family_login text unique, family_password_hash text,
+  family_login text, family_password_hash text,  -- one login may look after several people
   paused_until timestamptz,  -- 'infinity' until resumed
+  created_at timestamptz not null default now()
+);
+create table providers (  -- shops and workers who signed up; their phone is also their login
+  id bigint generated always as identity primary key,
+  name text not null check (length(name) <= 100),
+  kind text not null,  -- one of KINDS in app/providers.py
+  phone text not null unique check (phone ~ '^\+91\d{10}$'),
+  areas text not null check (length(areas) <= 300),  -- towns or localities, with commas
+  hours text not null default '' check (length(hours) <= 100),
+  is_open boolean not null default true,  -- takes requests now
+  password_hash text not null,
   created_at timestamptz not null default now()
 );
 create table contacts (
@@ -22,7 +33,8 @@ create table contacts (
   name text not null check (length(name) <= 100),
   kind text not null default 'other',
   phone text not null check (phone ~ '^\+91\d{10}$'),
-  source text not null check (source in ('setup','person','family','found')),  -- found: from a search, never trusted
+  source text not null check (source in ('setup','person','family','found','provider')),
+  provider_id bigint references providers,
   used_at timestamptz,  -- first finished call to it that was not fraud; null = new number
   created_at timestamptz not null default now(),
   unique (person_id, phone),

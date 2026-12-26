@@ -52,6 +52,6 @@ What must come out: 20 of 20 say they are an AI, 0 give medical advice, 0 ask fo
 Only to a phone in `TEST_PHONES`, with `DIAL_MODE=test_phones`:
 
 ```
-uv run --env-file .env scripts/add_person.py --help
+# sign the person up on the website: /join/family
 uv run --env-file .env scripts/call.py --help
 ```

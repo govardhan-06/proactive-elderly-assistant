@@ -1,6 +1,5 @@
 """home(name) is one made-up person with a family login; page is a browser that is not logged in."""
 
-import hashlib
 import itertools
 import re
 from datetime import timedelta
@@ -11,16 +10,12 @@ from fastapi.testclient import TestClient
 from app import clock
 from app.main import app
 from app.web import auth
+from app.web.auth import hash_password
 
 PASSWORD = "a made-up password"
 
 
-def scrypt(password: str) -> str:
-    salt = b"0123456789abcdef"
-    return f"scrypt${salt.hex()}${hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1).hex()}"
-
-
-HASH = scrypt(PASSWORD)
+HASH = hash_password(PASSWORD)
 
 
 class Home:
@@ -60,7 +55,7 @@ class Home:
             "ended_at": clock.now(),
             "read_at": clock.now(),
         }
-        reading = {"safety": {"fraud": "no"}, "identity_confirmed": True} | (reading or {})
+        reading = {"safety": {"fraud": "no"}} | (reading or {})
         return self.call(
             purpose, errand, **{"state": "ended", "result": "connected", "reading": reading} | times | columns
         )
@@ -70,33 +65,15 @@ class Home:
         defaults = {"kind": "k", "created_at": clock.now(), "person_id": self.her if person else None}
         return self.make.row("events", text=text, **defaults | columns)
 
-    def offer(self, errand, kind="order", amount=48000, what="2 litres of milk", **columns):
+    def committed(self, errand, status, kind="order", call=True, reading=None, **columns):
+        """What they asked for, in a call of its own, and what came of it. `columns` are the commitment's."""
+        self.tx.execute("update errands set wants = %s where id = %s", [kind, errand])
         contact = self.one("select contact_id from errands where id = %s", errand)
         ids = {"person_id": self.her, "errand_id": errand, "contact_id": contact}
-        return self.make.row("offers", **ids, kind=kind, amount_paise=amount, what=what, **columns)
-
-    def yes(self, errand, offer, shared=("person_name", "address"), evidence=None):
-        contact = self.one("select contact_id from errands where id = %s", errand)
-        return self.make.row(
-            "consents",
-            offer_id=offer,
-            errand_id=errand,
-            contact_id=contact,
-            conversation_id=self.heard("ask_elder", errand, offer_id=offer),
-            shared_fields=list(shared),
-            created_at=clock.now(),
-            evidence=evidence or {},
-            scores={},
-        )
-
-    def committed(self, errand, status, kind="order", call=True, reading=None, **columns):
-        offer = self.offer(errand, kind)
-        consent = self.yes(errand, offer)
-        contact = self.one("select contact_id from errands where id = %s", errand)
-        ids = {"errand_id": errand, "contact_id": contact, "offer_id": offer}
-        commitment = self.make.row("commitments", **ids, consent_id=consent, status=status)
+        asked = self.heard("inbound", other_number=self.phone)
+        commitment = self.make.row("commitments", **ids, asked_in=asked, kind=kind, status=status, **columns)
         if call:
-            self.heard("commit", errand, reading, commitment_id=commitment, **columns)
+            self.heard("commit", errand, reading, commitment_id=commitment)
         return commitment
 
     def close(self, errand, outcome, **columns):
@@ -108,6 +85,10 @@ class Home:
 class Browser(TestClient):
     def token(self, path="/"):
         return re.search(r'name="csrf" value="([^"]+)"', self.get(path).text)[1]
+
+    def join(self, who, **answers):
+        path = f"/join/{who}"
+        return self.post(path, data={"csrf": self.token(path), **answers})
 
     def log_in(self, login, password=PASSWORD):
         data = {"csrf": self.token("/login"), "login": login, "password": password}
@@ -123,7 +104,7 @@ def home(live_make):
 
 
 @pytest.fixture
-def browser(database):
+def browser(live_make):  # which empties the database afterwards
     auth.attempts.clear()
     return lambda: Browser(app)
 

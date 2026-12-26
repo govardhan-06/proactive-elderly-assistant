@@ -2,10 +2,10 @@
 {% import "parts.html" as parts %}
 {% block main %}
 <div data-live id="live">
-<h2>Reminders</h2>
+<h2>Coming up</h2>
 {% if reminders %}<ul class="rows">
 {% for r in reminders %}
-<li><div><b>{{ r.text | hide_numbers }}</b><p class="soft">{{ r.at }}{% if r.repeat != "none" %}, {{ r.repeat }}{% endif %}{% if r.ends_on %}, until {{ r.ends_on.strftime("%-d %b %Y") }}{% endif %}.{% if r.is_errand %} Starts an errand.{% endif %} Added by {{ {"person": person, "family": "family", "agent": "the assistant"}[r.created_by] }}.</p></div>
+<li><div><b>{{ r.text | hide_numbers }}</b><p class="soft">{{ r.at }}{% if r.repeat != "none" %}, {{ r.repeat }}{% endif %}{% if r.ends_on %}, until {{ r.ends_on.strftime("%-d %b %Y") }}{% endif %}.{% if r.is_errand %} Starts a request.{% endif %} Added by {{ {"person": person, "family": "family", "agent": "the assistant"}[r.created_by] }}.</p></div>
 {{ parts.cancel("/reminders/" ~ r.id ~ "/cancel", csrf, "Cancel reminder: " ~ r.text, "cancel-reminder-" ~ r.id, "") }}</li>
 {% endfor %}
 </ul>{% else %}<p class="soft">No reminders.</p>{% endif %}
@@ -31,19 +31,15 @@
 <h2>Add a reminder</h2>
 <form class="fields" method="post" action="/reminders"{% if problem %} aria-describedby="problem"{% endif %}>
 <input type="hidden" name="csrf" value="{{ csrf }}">
-<label for="text">Remind {{ person }} to</label>
-<input id="text" name="text" maxlength="300" required value="{{ form.text }}">
-<label for="at">Day and time, where {{ person }} is</label>
-<input id="at" name="at" type="datetime-local" required value="{{ form.at }}" aria-describedby="late" data-opens="{{ opens }}" data-closes="{{ closes }}">
-<p class="note" id="late" role="status"></p>
-<label for="repeat">How often</label>
-<select id="repeat" name="repeat">
+<label for="text">Remind {{ person }} to<input id="text" name="text" maxlength="300" required value="{{ form.text }}"></label>
+<label for="at">Day and time, where {{ person }} is<input id="at" name="at" type="datetime-local" required value="{{ form.at }}" aria-describedby="late" data-opens="{{ opens }}" data-closes="{{ closes }}"></label>
+<p class="soft" id="late" role="status"></p>
+<label for="repeat">How often<select id="repeat" name="repeat">
 {% for value, label in [("none", "Once"), ("daily", "Every day"), ("weekly", "Every week"), ("monthly", "Every month")] %}
 <option value="{{ value }}"{% if form.repeat == value %} selected{% endif %}>{{ label }}</option>
 {% endfor %}
-</select>
-<label for="ends_on">Last day, if it repeats (optional)</label>
-<input id="ends_on" name="ends_on" type="date" value="{{ form.ends_on }}">
+</select></label>
+<label for="ends_on">Last day, if it repeats (optional)<input id="ends_on" name="ends_on" type="date" value="{{ form.ends_on }}"></label>
 <button>Add reminder</button>
 </form>
 {% endblock %}

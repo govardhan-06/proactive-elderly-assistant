@@ -39,7 +39,7 @@ def test_two_finished_errands_are_told_in_one_call(live):
 
 
 def test_a_due_date_is_raised_once_even_after_a_no_over_seven_daily_reviews(live):
-    live.w.supply(7)
+    live.w.supply(7, contact_id=live.w.contact())
     live.w.new_wake("daily_review")
     live.answer("ask_elder", reaction="no")
     for _ in range(7):

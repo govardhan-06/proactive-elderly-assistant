@@ -4,9 +4,9 @@ from datetime import timedelta
 
 import pytest
 
-from app import actions, clock, fakes
+from app import actions, clock
 from app.agent import registry, tidy
-from app.contracts import Change, Found
+from app.contracts import Change
 from app.db import FOREVER
 
 
@@ -229,25 +229,3 @@ def test_results_she_never_hears_go_to_the_family_page(world):
     tidy.tidy(world.tx, world.wake)
     assert world.one("select status from errands where id = %s", errand) == "closed"
     assert world.one("select level from events where kind = 'not_told'") == "amber"
-
-
-def test_find_saves_the_first_usable_number_as_new_and_searches_without_her_details(world, monkeypatch):
-    finder = fakes.FakeFinder(
-        Found(name="Bad", phone="112", text="", source_url="u"),
-        Found(name="Herself", phone=world.phone, text="", source_url="u"),
-        Found(name="Fixer", phone="98000 00001", text="", source_url="u"),
-    )
-    monkeypatch.setattr(fakes, "get_finder", lambda: finder)
-    world.supply(value="Mednol")
-    goal = f"plumber for Testa Person at 12 Rose Street, who takes Mednol, ring {world.phone}"
-    details = {"request": "mend the tap", "contact_name": goal}
-    errand = world.errand("general", contact=False, details=details, confirmed=False)
-    choice = {"what": f"errand:{errand}"}
-    found = registry.TOOLS["find"].prepare(world.state(), choice)
-    assert registry.attempt(world.tx, world.wake, "find", choice, found).allowed
-    view = world.state().errands[0]
-    assert (view.contact_name, view.contact_is_new, view.searched) == ("Fixer", True, True)
-    [(query, area)] = finder.searches
-    assert area == "Hilltown" and "plumber" in query
-    for private in ("Testa", "Person", "Rose", "Mednol", world.phone[3:]):
-        assert private not in query

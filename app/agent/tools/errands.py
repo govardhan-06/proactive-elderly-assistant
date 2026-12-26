@@ -6,7 +6,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from app import actions, clock, errand_types, fakes
+from app import actions, clock, errand_types, fakes, providers
 from app.agent import outcomes
 from app.agent.tools.base import Choice, Rule, Tool, Wait, close_item, number_of
 from app.agent.wording import without
@@ -257,19 +257,18 @@ def change_errand(tx: Tx, state: State, item_id: int) -> bool:
 
 # ---- find -------------------------------------------------------------------------------
 def needs_search(errand: ErrandFacts) -> bool:
-    return errand.contact_id is None and not errand.searched and can_find()
+    return errand.contact_id is None and not errand.searched
 
 
 def _find_rule(state: State) -> Rule:
     rule = Rule()
-    if not can_find():
-        return rule
     for errand in state.errands:
         if needs_search(errand) and not errand.outcome and not errand.talking:
             rule.choices.append(Choice({"what": f"errand:{errand.id}"}, (f"errand:{errand.id}",)))
     for item_id, item in state.items:
         if (
-            item.type == "question"
+            can_find()
+            and item.type == "question"
             and item_id not in state.waiting_items
             and state.item_facts[item_id].found is None
         ):
@@ -278,17 +277,14 @@ def _find_rule(state: State) -> Rule:
 
 
 def _search(state: State, arguments: dict[str, Any]) -> list[Found]:
-    """The search hears the kind of service and her area, never who she is, what is stored about her or
-    what an errand is for."""
+    """Only a question is looked up outside. The search hears it and the area, never who asks or what is
+    stored about them."""
+    if arguments["what"].startswith("errand"):
+        return []
     medicines = {word for m in state.memory if m["kind"] == "supply" for word in m["value"].split()}
     secret = state.private + [m["value"] for m in state.memory] + [w for w in medicines if len(w) > 3]
-    id_ = number_of(arguments["what"])
-    if arguments["what"].startswith("errand"):
-        errand = state.errand(id_)
-        query = without(errand.contact_name or "", secret) or errand.kind.replace("_", " ")
-    else:
-        query = without(state.item(id_).text, secret)
     try:
+        query = without(state.item(number_of(arguments["what"])).text, secret)
         return fakes.get_finder().find(query, state.area)
     except FinderUnavailable:
         return []
@@ -300,25 +296,13 @@ def _find(tx: Tx, state: State, arguments: dict[str, Any], found: list[Found]) -
         texts = [f"{f.name}: {f.text} ({f.source_url})" for f in found[:3]]
         tx.execute("update items set data = data || %s where id = %s", [Jsonb({"found": texts}), id_])
         return
-    contact_id = next(filter(None, (_usable(tx, state, f) for f in found)), None)
+    errand = state.errand(id_)
+    contact_id = providers.contact_for(tx, state.person_id, errand)
     tx.execute(
         "update errands set searched_at = %s, contact_id = %s where id = %s", [clock.now(), contact_id, id_]
     )
-
-
-def _usable(tx: Tx, state: State, found: Found) -> int | None:
-    """Saves the first number we could ring. It counts as new, whatever the source says about it."""
-    try:
-        number = normal_number(found.phone or "")
-    except BadNumber:
-        return None
-    if tx.execute(
-        "select 1 from people where %s in (phone, family_phone)"
-        " union all select 1 from blocked_numbers where phone = %s and direction = 'out'",
-        [number, number],
-    ).fetchone() or _busy(state, state.phones.get(number)):
-        return None
-    return actions.add_contact(tx, state.person_id, found.name[:100], number, source="found")
+    if contact_id is None:  # nobody to ring: that is the result, and it is told in the one call back
+        outcomes.save(tx, state.person_id, errand, "needs_family")
 
 
 # ---- close_errand -----------------------------------------------------------------------
@@ -356,7 +340,8 @@ TOOLS = [
     ),
     Tool(
         name="find",
-        description="Search for a phone number for an errand, or for facts to answer a question.",
+        description="Find somebody near them for an errand that has nobody to ring yet, or facts to answer a"
+        " question.",
         risk="shares",
         rule=_find_rule,
         prepare=_search,

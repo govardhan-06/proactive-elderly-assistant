@@ -1,6 +1,6 @@
 """Places one real call to one of your own test phones, waits for the result and prints it.
 
-Needs DIAL_MODE=test_phones, the number in TEST_PHONES, and a person with that number (scripts/add_person.py).
+Needs DIAL_MODE=test_phones, the number in TEST_PHONES, and a person who signed up with it.
 It goes through the same checks as every call. The result arrives through the web app and worker if they run
 at PUBLIC_URL, otherwise it is looked up a few minutes after the longest possible call.
 
@@ -44,7 +44,7 @@ def main(argv: list[str]) -> int:
     with db.transaction() as tx:
         person = tx.execute("select id, name, language from people where phone = %s", [number]).fetchone()
     if person is None:
-        return _no("nobody has that number yet: run scripts/add_person.py first")
+        return _no("nobody has that number yet: sign them up on the website first")
     try:
         with db.transaction() as tx:
             call_id = tx.execute(

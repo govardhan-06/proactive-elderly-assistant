@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ "Add another person" if another else "Set it up for someone" }}. {{ brand }}{% endblock %}
+{% block body %}
+<header class="deep"><div class="in narrow top">{% include "logo.html" %}<a href="{{ "/" if another else "/join/provider" }}">{{ "Back to your page" if another else "I run a shop or service" }}</a></div></header>
+<main class="in narrow page"><h1 class="form">{{ "Add another person" if another else "Set it up for someone" }}</h1>
+<form class="sign" method="post" action="/join/family"{% if problem %} aria-describedby="problem"{% endif %}>
+{% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<fieldset><legend>Who is it for?</legend>
+<div class="two"><label for="name">Their name<input id="name" name="name" maxlength="100" required autocomplete="off" value="{{ form.name }}"></label>
+<label for="called">What do you call them?<input id="called" name="called" maxlength="40" autocomplete="off" placeholder="Achan, Amma, Uncle" value="{{ form.called }}"></label></div>
+<div class="two"><label for="phone">Their phone number<input id="phone" name="phone" type="tel" required autocomplete="off" value="{{ form.phone }}"></label>
+<label for="language">Language they speak<select id="language" name="language" required>
+<option value="">Choose one</option>
+{% for language in languages %}<option{% if form.language == language %} selected{% endif %}>{{ language }}</option>
+{% endfor %}</select></label></div>
+<label for="address">Home address<small>Shops deliver here</small><input id="address" name="address" maxlength="300" required autocomplete="off" value="{{ form.address }}"></label>
+<label for="area">Town or area<input id="area" name="area" maxlength="100" required autocomplete="off" value="{{ form.area }}"></label>
+</fieldset>
+{% if not another %}<hr>
+<fieldset><legend>And you?</legend>
+<div class="two"><label for="family_name">Your name<input id="family_name" name="family_name" maxlength="100" required autocomplete="name" value="{{ form.family_name }}"></label>
+<label for="family_phone">Your phone number<small>You log in with this</small><input id="family_phone" name="family_phone" type="tel" required autocomplete="username" value="{{ form.family_phone }}"></label></div>
+<label for="password">Choose a password<small>At least 8 characters</small><input id="password" name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+</fieldset>{% endif %}
+<button>{{ "Add them and say hello" if another else "Sign up and say hello to them" }}</button>
+<p class="soft">{{ for_people }} will ring them in a minute to say hello.</p>
+</form></main>
+{% endblock %}
