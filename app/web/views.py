@@ -101,7 +101,7 @@ def plans_page(v: Viewer) -> dict[str, Any]:
         v.now.date(),
     )
     for row in reminders:
-        row["at"] = v.when(row["next_at"]) if row["next_at"] else "Now. Trying to reach her"
+        row["at"] = v.when(row["next_at"]) if row["next_at"] else f"Now. Trying to reach {v.person['name']}"
     for row in schedules:
         row["at"] = v.when(row["due_at"])
     for row in supplies:
@@ -229,6 +229,7 @@ def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
     if row["reminder"]:
         why = f"From the reminder “{row['reminder']}”."
     around = Around(
+        name=v.person["name"],
         call=call[0] if call else None,
         waits_for=row["waits_for"],
         paused_until=v.paused_until(),
@@ -271,7 +272,7 @@ def _asked_entry(v: Viewer, start: dict) -> dict:
     return {
         "key": "asked",
         "at": v.audit(start["asked_at"]),
-        "text": "You asked for this." if by_family else "She asked for this.",
+        "text": "You asked for this." if by_family else f"{v.person['name']} asked for this.",
         "quotes": quotes({"english": start["asked"]} if start["channel"] == "web" else item.get("evidence")),
         "notes": [],
     }
@@ -291,10 +292,10 @@ def _call_entry(v: Viewer, call_id: int, call: dict | None = None, errand_id: in
     )
     about_this = errand_id is None or c["errand_id"] == errand_id
     if about_this:
-        text = call_line(c, contact)
+        text = call_line(c, contact, v.person["name"])
         said = quotes(reading.get("key_lines"), c["yes_evidence"], *parts, *(e["evidence"] for e in events))
     else:  # a call mostly about something else, which also told her this
-        text = call_line({**c, "purpose": "tell_elder"}, None)
+        text = call_line({**c, "purpose": "tell_elder"}, None, v.person["name"])
         said = quotes(*(e["evidence"] for e in events))
     return {
         "key": f"call-{c['id']}",
@@ -333,6 +334,7 @@ def _items(v: Viewer, condition: str, *args) -> list[dict]:
         {
             "id": row["id"],
             "type": row["type"],
+            "person": v.person["name"],
             "text": row["data"].get("text") or "",
             "became": _became(row),
             "has_errand": row["errand_id"] is not None,

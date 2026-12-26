@@ -3,6 +3,7 @@
 create table people (
   id bigint generated always as identity primary key,
   name text not null,
+  called text check (length(called) <= 40),  -- what they like to be called, as their family says it
   phone text not null unique check (phone ~ '^\+91\d{10}$'),
   language text not null check (language in ('Hindi','Tamil','Telugu','Bengali','Marathi','Gujarati','Kannada','Malayalam','Punjabi','Odia','Assamese','English')),
   timezone text not null default 'Asia/Kolkata',

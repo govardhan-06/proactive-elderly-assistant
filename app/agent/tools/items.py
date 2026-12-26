@@ -132,7 +132,7 @@ def _remember_extras(state: State) -> dict[str, dict[str, Any]]:
     if not state.contacts:
         return {}
     ids = [contact["id"] for contact in state.contacts]
-    text = "The contact this is about, such as where she buys it"
+    text = "The contact this is about, such as where they buy it"
     return {"contact": {"type": "integer", "enum": ids, "description": text, "optional": True}}
 
 
@@ -178,7 +178,8 @@ def _forget(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
 TOOLS = [
     Tool(
         name="answer",
-        description="Answer a question from what is stored about her, or from harmless general knowledge.",
+        description="Answer a question from what is stored about the person, or from harmless general"
+        " knowledge.",
         risk="free",
         rule=_answer_rule,
         prepare=_ask_model,

@@ -83,8 +83,8 @@ def errand_guide() -> str:
     """What to ask her for each kind of errand, from the type files, so a new kind needs no prompt change."""
     parts = []
     for kind in errand_types.load().values():
-        asks = " ".join(f.ask + ("" if f.required else " (only if she brings it up)") for f in kind.fields)
-        parts.append(f"{kind.use_when}\nAsk her: {asks}\nRules: {' '.join(kind.guidance)}")
+        asks = " ".join(f.ask + ("" if f.required else " (only if they bring it up)") for f in kind.fields)
+        parts.append(f"{kind.use_when}\nAsk: {asks}\nRules: {' '.join(kind.guidance)}")
     return "\n\n".join(parts)
 
 

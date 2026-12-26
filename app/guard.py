@@ -95,10 +95,10 @@ def _never(tx: Tx, ids: dict, purpose: Purpose, person: dict, red_alert: bool) -
         return "not one of the test phones"
     if purpose in ("ask_elder", "tell_elder"):
         if number != person["phone"]:
-            return "that is not her number"
+            return "that is not the person's number"
     elif purpose == "tell_family":
         if number != person["family_phone"]:
-            return "that is not her family's number"
+            return "that is not the family's number"
     elif purpose in ("ask_service", "commit"):
         if reason := _never_a_service(tx, ids):
             return reason
@@ -123,7 +123,7 @@ def _never_a_service(tx: Tx, ids: dict) -> str | None:
     if not tx.execute(
         "select 1 from contacts where person_id = %(person)s and phone = %(number)s", ids
     ).fetchone():
-        return "that number is not one of her contacts"
+        return "that number is not one of their contacts"
     if tx.execute(
         "select 1 from blocked_numbers where phone = %(number)s and direction = 'out'", ids
     ).fetchone():
@@ -157,10 +157,10 @@ def _wait(
 ) -> tuple[str, datetime]:
     """The first moment her pause, the daily caps and her call hours all allow; `now` if they do already."""
     if paused_until == FOREVER:
-        return "she is paused", FOREVER
+        return "calls are paused", FOREVER
     reason, until = "", now
     if paused_until and paused_until > now:
-        reason, until = "she is paused", paused_until.astimezone(now.tzinfo)
+        reason, until = "calls are paused", paused_until.astimezone(now.tzinfo)
     midnight = datetime.combine(now.date() + timedelta(days=1), time(), now.tzinfo)
     if until < midnight and _cap_reached(tx, ids, purpose, midnight - timedelta(days=1)):
         reason, until = "the daily limit is reached", midnight
@@ -177,7 +177,7 @@ def _cap_reached(tx: Tx, ids: dict, purpose: Purpose, since: datetime) -> bool:
     lock the switches row here if that ever matters."""
     used = tx.execute(
         "select count(*) filter (where person_id = %(person)s and purpose <> 'inbound') as calls,"
-        " coalesce(sum(cost_paise) filter (where person_id = %(person)s), 0) as hers,"
+        " coalesce(sum(cost_paise) filter (where person_id = %(person)s), 0) as own,"
         " coalesce(sum(cost_paise), 0) as everybodys"
         " from conversations where state <> 'cancelled' and id is distinct from %(self)s::bigint"
         " and (state in ('queued', 'starting', 'active')"
@@ -187,6 +187,6 @@ def _cap_reached(tx: Tx, ids: dict, purpose: Purpose, since: datetime) -> bool:
     cost = worst_cost_paise(purpose)
     return (
         used["calls"] >= settings.max_calls_per_person_per_day
-        or used["hers"] + cost > settings.max_spend_rs_per_person_per_day * 100
+        or used["own"] + cost > settings.max_spend_rs_per_person_per_day * 100
         or used["everybodys"] + cost > settings.max_spend_rs_per_day * 100
     )

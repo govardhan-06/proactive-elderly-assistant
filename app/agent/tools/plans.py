@@ -17,7 +17,10 @@ REASONS = {
     "looks_wrong": "something does not look right",
     "needs_help": "needs your help",
 }
-AT = {"type": "string", "description": "Date and time in her timezone, like 2027-01-31T10:00:00+05:30"}
+AT = {
+    "type": "string",
+    "description": "Date and time in the person's timezone, like 2027-01-31T10:00:00+05:30",
+}
 
 
 # ---- schedule, cancel_schedule ----------------------------------------------------------
@@ -132,7 +135,7 @@ TOOLS = [
     ),
     Tool(
         name="notify_family",
-        description="Put a line on her family's page. It rings nobody and does not settle the matter.",
+        description="Put a line on the family's page. It rings nobody and does not settle the matter.",
         risk="shares",
         rule=_notify_rule,
         run=_notify,
