@@ -192,9 +192,14 @@ def open_errand(
 def _same_supply(state: State, fields: list[str], given: dict[str, str]) -> dict[str, Any] | None:
     """So that the agent does not raise by itself what she has just asked for. A type's first field names
     the thing itself."""
-    wanted = given.get(fields[0], "").casefold() if fields else ""
-    supplies = [m for m in state.memory if m["kind"] == "supply" and not m["in_progress"]]
-    return next((m for m in supplies if wanted and str(m["data"].get(fields[0])).casefold() == wanted), None)
+    wanted = set(given.get(fields[0], "").casefold().split()) if fields else set()
+    for memory in state.memory:
+        stored = set(str(memory["data"].get(fields[0]) or "").casefold().split()) if fields else set()
+        # "Amlodipine 5 mg" and "Amlodipine" are the same thing
+        if memory["kind"] == "supply" and not memory["in_progress"] and stored and wanted:
+            if stored <= wanted or wanted <= stored:
+                return memory
+    return None
 
 
 def _add_contact(tx: Tx, state: State, draft: ErrandDraft, started_by: str) -> int | None:

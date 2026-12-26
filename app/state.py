@@ -109,7 +109,7 @@ class State(AgentState):
     bad_items: list[int] = _hidden([])  # stored data nobody can read
     private: list[str] = _hidden([])  # see private_values
     phones: dict[str, int] = _hidden({})  # contact ids by number, never shown to a model
-    notified: list[str] = _hidden([])  # "errand:5 reason" already on the page
+    notified: list[str] = _hidden([])  # "errand:5", already on the page
     untold: list[Untold] = _hidden([])  # results and answers she has not heard
     due_task: dict[str, Any] | None = _hidden(None)  # the ErrandDraft of due_reminder_id
     unprompted_left: int = _hidden(0)
@@ -222,7 +222,7 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
             for c in tx.execute("select id, phone from contacts where person_id = %s", [person_id])
         },
         notified=[
-            f"{n['evidence']['what']} {n['evidence']['reason']}"
+            n["evidence"]["what"]
             for n in tx.execute(
                 "select evidence from events where person_id = %s and kind = 'notify_family'", [person_id]
             )
