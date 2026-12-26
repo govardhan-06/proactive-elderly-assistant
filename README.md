@@ -24,7 +24,7 @@ flowchart LR
 ```
 
 - **The model chooses the next step; code decides what is allowed.** It only sees steps that are allowed, and code checks its choice again before anything happens.
-- **The agent cannot record the person's yes.** Two models read the finished call, and code saves a yes only if both agree.
+- **The agent cannot invent a request.** Models read the finished call, and the database refuses an order that does not point at a call in which the person asked for it.
 - **Postgres holds everything.** If a worker stops, a later scan picks the work up. Scans run every 30 seconds.
 - **A new kind of errand is one file** in `errand_types/`, with no code.
 

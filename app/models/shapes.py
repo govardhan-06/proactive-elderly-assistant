@@ -14,20 +14,6 @@ class Fill(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
-class GoAhead(Fill):
-    kind: str | None = Field(None, description="order, booking or cancellation")
-    max_rupees: float | None = Field(None, description="the most it may cost, as named in the call")
-    when_text: str | None = Field(None, description="the day or time that suits them, in English")
-    quote: str = Field("", description="OTHER SIDE's own words of that yes, copied exactly")
-
-
-GO_AHEAD = (
-    "AGENT asked whether to order or book it at once, without asking them again, if it stays within a price"
-    " or a time, and they clearly said yes. Otherwise null, also if they want to hear the price or ask"
-    " somebody first"
-)
-
-
 class ErrandWish(Fill):
     kind: str = Field(description="one of the errand kinds listed")
     goal: str = Field(description="the errand in a few plain English words")
@@ -35,12 +21,16 @@ class ErrandWish(Fill):
     contact_id: int | None = Field(None, description="id from the contacts list, if it is one of them")
     contact_name: str | None = Field(None, description="who to ring, if not in the contacts list")
     contact_phone: str | None = Field(None, description="digits, only if a number was given for them")
-    message: bool = Field(False, description="true: only pass something on. false: ask, order or arrange")
-    has_personal: bool = Field(False, description="the request itself tells something private about them")
-    confirmed: bool = Field(
-        False, description="the agent asked 'shall I call them about this?' and they agreed"
+    wants: Literal["order", "booking", "cancellation", "message", "question"] = Field(
+        "question",
+        description="what they asked to get done. order: somebody sends or brings something. booking:"
+        " somebody comes, or they go there at a set time, however it is said ('tell him to come and fix it')."
+        " cancellation. message: only words to pass on, nobody comes and nothing is brought. question: they"
+        " only want to know something, such as a price",
     )
-    go_ahead: GoAhead | None = Field(None, description=GO_AHEAD)
+    condition: str | None = Field(
+        None, description="only if they set one, in their words: 'only if it is under 500 rupees'"
+    )
     forbidden: bool = Field(
         False, description="money transfer, bank account, loan, password or emergency service"
     )
@@ -119,8 +109,9 @@ class Call(Fill):
 
 
 class CallWithHer(Call):
-    identity_confirmed: bool = Field(False, description="they said that they are the person named above")
-    handed_over: bool = Field(False, description="somebody else took the phone or answered for them")
+    wrong_person: bool = Field(
+        False, description="they said it is a wrong number, or that the person named above is not there"
+    )
 
 
 class WeRangHer(CallWithHer):
@@ -142,26 +133,13 @@ class SaveTold(WeRangHer):
     )
 
 
-class SaveOfferAnswer(WeRangHer):
-    """Save how the elderly person answered the offer."""
-
-    answer: Literal["yes", "no", "unclear"] = Field(
-        "unclear", description="their own final answer to the offer"
-    )
-    offer_stated_first: bool = Field(False, description="what, and its price, were said before the answer")
-    sharing_stated: bool = Field(False, description="they were told what would be shared, before the answer")
-    withdrawn: bool = Field(False, description="they took the yes back anywhere later in the call")
-    answer_line: int | None = Field(None, description="OTHER SIDE line where they answered the offer")
-
-
 class SaveErrandDetails(WeRangHer):
     """Save what the elderly person said about this errand."""
 
-    may_we_ring_them: Literal["yes", "no", "unclear", "not_asked"] = Field(
-        "not_asked", description="their answer when AGENT asked whether to call the shop or person about this"
+    go_ahead: Literal["yes", "no", "unclear", "not_asked"] = Field(
+        "not_asked", description="their last answer to whether they want this done"
     )
     answer_line: int | None = Field(None, description="OTHER SIDE line of that answer")
-    go_ahead: GoAhead | None = Field(None, description=GO_AHEAD)
     details: dict[str, str] = Field({}, description="errand fields they gave, by field name, in English")
     contact_name: str | None = Field(None, description="who to ring, if they named somebody new")
     contact_phone: str | None = Field(None, description="digits of the number to ring, as finally agreed")
@@ -181,15 +159,10 @@ class SaveUnknownCaller(Call):
 class SaveServiceReply(Call):
     """Save what the shop, clinic or worker answered."""
 
-    result: Literal["offer", "answer", "call_later", "refused", "unclear"]
-    kind: str | None = Field(None, description="kind of offer")
-    what: str | None = Field(
-        None, description="exactly what is offered, in English, with missing or changed items"
+    result: Literal["answer", "call_later", "refused", "unclear"]
+    answer: str | None = Field(
+        None, description="what they answered, in English, with the price and the time if they said them"
     )
-    amount_rupees: float | None = Field(None, description="total price they said; null if they said none")
-    when_text: str | None = None
-    exact_match: bool = Field(True, description="false if it is another brand, product or strength")
-    answer: str | None = Field(None, description="what they answered, in English")
     call_later_at: str | None = Field(None, description="local time, like 2027-01-31T18:00")
 
 
@@ -197,18 +170,13 @@ class SaveCommitReply(Call):
     """Save whether the order or booking was accepted."""
 
     result: Literal["confirmed", "refused", "changed", "unclear"] = Field(
-        description="confirmed: they took it as asked. changed: they would do it, but at another price or"
-        " time or with another thing, even if AGENT then declined. refused: they will not do it at all"
+        description="confirmed: they took what was asked for, at whatever price. changed: they have or can do"
+        " only something else: another product, brand or strength, another time than was asked, or a"
+        " condition that is not met, even if AGENT then declined. refused: they will not do it at all"
     )
-    kind: str | None = Field(None, description="kind of offer")
-    what: str | None = Field(None, description="what is offered now, in English")
-    amount_rupees: float | None = Field(None, description="total price now, as they said it; null if none")
-    when_text: str | None = None
-    exact_match: bool = Field(
-        True,
-        description="false only for another brand, product or strength; a new price or time is still true",
-    )
-    answer: str | None = Field(None, description="what they answered, in English")
+    what: str | None = Field(None, description="changed or refused: what they have or can do instead")
+    amount_rupees: float | None = Field(None, description="total price, as they said it; null if none")
+    when_text: str | None = Field(None, description="the day or time they said")
     result_line: int | None = Field(None, description="line that shows the result")
 
 

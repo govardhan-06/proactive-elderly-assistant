@@ -9,12 +9,10 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from app import clock, errand_types
-from app.config import settings
-from app.contracts import MemoryDraft, ReminderDraft, YesUpTo
+from app import clock
+from app.contracts import MemoryDraft, ReminderDraft
 from app.db import FOREVER, Tx, lock_person
 from app.guard import normal_number
-from app.state import shared_fields
 
 
 def record_event(
@@ -52,14 +50,13 @@ def submit_request(
     *,
     channel: Literal["phone", "web"],
     from_role: Literal["person", "family"],
-    trust: Literal["verified", "unverified", "family"],
     conversation_id: int | None = None,
 ) -> int:
     """Something somebody asked for, and the one wake-up that will deal with it."""
     request_id = tx.execute(
-        "insert into requests (person_id, channel, from_role, trust, text, conversation_id)"
-        " values (%s, %s, %s, %s, %s, %s) returning id",
-        [person_id, channel, from_role, trust, text, conversation_id],
+        "insert into requests (person_id, channel, from_role, text, conversation_id)"
+        " values (%s, %s, %s, %s, %s) returning id",
+        [person_id, channel, from_role, text, conversation_id],
     ).fetchone()["id"]
     tx.execute(
         "insert into wakeups (person_id, request_id, reason, dedupe_key, due_at)"
@@ -210,46 +207,6 @@ def defer(tx: Tx, person_id: int, until: datetime) -> None:
     )
 
 
-def agree_up_to(tx: Tx, errand_id: int, conversation_id: int, yes: YesUpTo) -> bool:
-    """Her yes, given while she asked: go ahead with exactly this, within her limit, without ringing her
-    again. The caller has checked that it was her, and that the contact is one we know."""
-    errand = tx.execute(
-        "select e.*, p.name, p.address, coalesce(c.ended_at, c.started_at, c.created_at) as said_at"
-        " from errands e join people p on p.id = e.person_id"
-        " join conversations c on c.id = %s and c.person_id = e.person_id where e.id = %s",
-        [conversation_id, errand_id],
-    ).fetchone()
-    kind = errand_types.load().get(errand["kind"])
-    if kind is None or yes.kind == "message" or yes.kind not in kind.commits:
-        return False
-    if yes.kind == "order" and yes.amount_paise is None:
-        return False
-    if (yes.amount_paise or 0) > settings.max_amount_rs * 100:
-        return False
-    if any(field.required and not errand["details"].get(field.name) for field in kind.fields):
-        return False
-    ids = [errand_id, errand["contact_id"], conversation_id]
-    what = ", ".join(str(errand["details"][n]) for n in kind.share_before_yes if errand["details"].get(n))
-    offer = tx.execute(
-        "insert into offers (person_id, errand_id, contact_id, conversation_id, kind, what, amount_paise,"
-        " when_text, is_limit) values (%s, %s, %s, %s, %s, %s, %s, %s, true) returning id",
-        [errand["person_id"], *ids, yes.kind, what[:300], yes.amount_paise, yes.when_text],
-    ).fetchone()["id"]
-    tx.execute(
-        "insert into consents (offer_id, errand_id, contact_id, conversation_id, shared_fields, evidence,"
-        " scores, created_at) values (%s, %s, %s, %s, %s, %s, %s, %s)",
-        [
-            offer,
-            *ids,
-            shared_fields(errand, errand["details"], kind),
-            Jsonb(yes.evidence.model_dump()),
-            Jsonb(yes.scores),
-            min(errand["said_at"], clock.now()),
-        ],
-    )
-    return True
-
-
 def cancel_errand(tx: Tx, person_id: int, errand_id: int) -> bool:
     """True: it is closed and nothing will be ordered, booked or sent. False: a commit may already have
     happened, so nothing changed and the family has an alert."""
@@ -264,22 +221,29 @@ def cancel_errand(tx: Tx, person_id: int, errand_id: int) -> bool:
 def restart_errand(
     tx: Tx, person_id: int, errand_id: int, new_details: dict[str, str], item_id: int | None
 ) -> int | None:
-    """Cancels the errand and opens an unconfirmed copy with new_details on top of the old ones, so the old
-    yes cannot be used. Returns the new id, or None when a commit may already have happened: then nothing
-    changed and the family has an alert. ValueError if it is closed."""
+    """Cancels the errand and opens a copy with new_details on top of the old ones. A change they asked for on
+    a call is their word for the new one; after one from the page they are asked. Returns the new id, or None
+    when a commit may already have happened: then nothing changed and the family has an alert. ValueError if
+    it is closed."""
     errand = _lock_errand(tx, person_id, errand_id)
     if _alert_if_committed(tx, errand):
         return None
     if errand["status"] == "closed":
         raise ValueError("this errand is already closed")
     _close_as_cancelled(tx, person_id, errand_id)
+    asked = tx.execute(
+        "select r.conversation_id from items i join requests r on r.id = i.request_id where i.id = %s",
+        [item_id],
+    ).fetchone()
+    asked_in = asked and asked["conversation_id"]
     new_id = tx.execute(
         "insert into errands (person_id, kind, goal, details, contact_id, memory_id, memory_due_on,"
-        " reminder_id, item_id, after_errand_id, replaces_errand_id, has_personal, started_by, yes_first)"
-        " select person_id, kind, goal, details || %s, contact_id, memory_id, memory_due_on,"
-        " reminder_id, %s, after_errand_id, id, has_personal, started_by, yes_first"
+        " reminder_id, item_id, after_errand_id, replaces_errand_id, started_by, wants, confirmed_at,"
+        " asked_in) select person_id, kind, goal, details || %s, contact_id, memory_id, memory_due_on,"
+        " reminder_id, %s, after_errand_id, id, started_by, wants,"
+        " case when %s::bigint is not null then %s end, %s"
         " from errands where id = %s returning id",
-        [Jsonb(new_details), item_id, errand_id],
+        [Jsonb(new_details), item_id, asked_in, clock.now(), asked_in, errand_id],
     ).fetchone()["id"]
     tx.execute(
         "update items set after_errand_id = %s where after_errand_id = %s and status = 'open'",

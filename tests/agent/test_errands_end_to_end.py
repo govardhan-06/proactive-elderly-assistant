@@ -12,39 +12,20 @@ from app.contracts import Answer, Change, Item, ModelUnavailable, Usage
 from tests.agent.phone import USAGE, sensible
 from tests.agent.world import World
 
-OFFER = {"result": "offer", "offer": {"kind": "order", "what": "milk", "amount_paise": 48000}}
-BOOKING = {"kind": "booking", "what": "visit moved", "when_text": "Tuesday 5 pm"}
-YES = {"answer": "yes"}
 
-
-def test_a_refill_she_phones_in_for_a_known_pharmacy_rings_her_twice(live):
+def test_a_refill_they_phone_in_is_one_call_and_one_call_back_and_moves_the_due_date(live):
     w = live.w
-    supply = w.supply()
-    details = {"medicine": "Mednol", "strength": "5 mg", "quantity": "30"}
-    w.errand_item(phone=True, kind="refill", details=details, contact_id=w.contact(), confirmed=True)
+    supply = w.supply(contact_id=w.contact())
+    w.errand_item(phone=True, kind="refill", details={"medicine": "Mednol 5 mg"})
     w.new_wake()
-    live.answer("ask_service", service=OFFER)
-    live.answer("ask_elder", consent=YES)
     live.answer("commit", commit={"result": "confirmed"})
+    assert "quantity: 30" in live.rang[0][1]["brief"]  # as usual, from the usual shop
     live.answer("tell_elder")
+    w.new_wake("daily_review")
     live.quiet()
-    assert live.times("ask_elder", "tell_elder") == 2
-    assert w.one("select outcome from errands") == "done"
-    assert w.one("select status from errands") == "closed"
+    assert w.one("select outcome || status from errands") == "doneclosed"
     due = clock.now().date() + timedelta(days=3 + 30)
     assert w.one("select due_on from memory where id = %s", supply) == due
-
-
-def test_no_to_an_offer_rings_her_no_more(live):
-    live.w.errand()
-    live.w.new_wake()
-    live.answer("ask_service", service=OFFER)
-    live.answer("ask_elder", consent={"answer": "no"})
-    live.quiet()
-    live.later(days=1)
-    live.quiet()
-    assert live.times("ask_elder", "tell_elder") == 1
-    assert live.w.one("select outcome || status from errands") == "declinedclosed"
 
 
 def test_two_finished_errands_are_told_in_one_call(live):
@@ -72,34 +53,20 @@ def test_a_due_date_is_raised_once_even_after_a_no_over_seven_daily_reviews(live
 def move_and_tell_the_driver(w):
     details = {"action": "change", "with_whom": "Dr Y"}
     first = w.errand_item(
-        phone=True, kind="appointment", details=details, contact_id=w.contact(), confirmed=True
+        phone=True, kind="appointment", details=details, contact_id=w.contact(), wants="booking"
     )
     request = w.one("select request_id from items where id = %s", first)
     driver = w.contact(name="Driver")
     columns = {"after_item_id": first, "request_id": request}
     draft = {"kind": "general", "details": {"request": "tell the new time"}, "contact_id": driver}
-    w.errand_item(columns=columns, confirmed=True, **draft)
+    w.errand_item(columns=columns, wants="message", **draft)
     w.new_wake()
     return driver
 
 
-def test_the_driver_hears_the_new_time_only_after_the_visit_is_moved(live):
-    driver = move_and_tell_the_driver(live.w)
-    rung = "select count(*) from conversations where contact_id = %s"
-    live.answer("ask_service", service={"result": "offer", "offer": BOOKING})
-    live.answer("ask_elder", consent=YES)
-    live.answer("commit", commit={"result": "confirmed"})
-    assert live.w.one(rung, driver) == 0
-    live.answer("ask_elder", details_confirmed=True)  # the new time is news to her
-    assert "Tuesday 5 pm" in live.rang[-1][1]["brief"] and "Booked" in live.rang[-1][1]["brief"]
-    live.answer("ask_service", service={"result": "answer", "answer": "fine"})
-    assert "Tuesday 5 pm" in live.rang[-1][1]["brief"]
-    assert live.w.one(rung, driver) == 1
-
-
 def test_the_driver_is_never_rung_when_the_visit_is_not_moved(live):
     driver = move_and_tell_the_driver(live.w)
-    live.answer("ask_service", service={"result": "refused"})
+    live.answer("commit", commit={"result": "refused"})
     live.answer("tell_elder")
     live.quiet()
     assert "So this was not done" in live.rang[-1][1]["brief"]
@@ -111,10 +78,10 @@ def test_a_missed_call_is_tried_three_times_with_a_pause_between(live):
     live.w.errand()
     live.w.new_wake()
     for _ in range(3):
-        live.missed("ask_service")
+        live.missed("commit")
     live.answer("tell_elder")
     live.quiet()
-    assert live.times("ask_service") == 3
+    assert live.times("commit") == 3
     assert live.w.one("select outcome from errands") == "unreachable"
 
 
@@ -126,9 +93,7 @@ def test_a_question_typed_on_the_page_is_answered_there(live, fake_models):
         "answer", (Answer(text="Dr Y", basis="facts"), usage.model_copy(update={"what": "answer"}))
     )
     w.make.row("memory", person_id=w.her, kind="fact", key="doctor", value="Dr Y", source="setup")
-    request = w.make.row(
-        "requests", person_id=w.her, channel="web", from_role="family", trust="family", text="doctor?"
-    )
+    request = w.make.row("requests", person_id=w.her, channel="web", from_role="family", text="doctor?")
     w.new_wake(request_id=request)
     live.quiet()
     assert w.one("select data->'answer'->>'text' from items") == "Dr Y"
@@ -156,23 +121,21 @@ def test_an_answer_says_where_it_comes_from_and_invents_no_number(live, fake_mod
 
 def test_a_new_errand_type_needs_only_its_file(live, tmp_path, monkeypatch):
     (tmp_path / "umbrella_repair.toml").write_text(
-        'use_when = "An umbrella is broken."\nfind_out = ["price"]\nshare_before_yes = ["colour"]\n'
-        'share_after_yes = ["person_name"]\ncommits = ["order"]\nguidance = ["Be brief."]\n'
+        'use_when = "An umbrella is broken."\nfind_out = ["price"]\nshare_always = ["colour"]\n'
+        'share_to_place = ["person_name"]\ncommits = ["order"]\nguidance = ["Be brief."]\n'
         '[[fields]]\nname = "colour"\nask = "Which colour?"\n'
     )
     monkeypatch.setattr(errand_types, "FOLDER", tmp_path)
-    live.w.errand_item(kind="umbrella_repair", details={"colour": "blue"}, contact_id=live.w.contact())
+    live.w.errand_item(
+        phone=True, kind="umbrella_repair", details={"colour": "blue"}, contact_id=live.w.contact()
+    )
     live.w.new_wake()
-    live.answer("ask_elder", details_confirmed=True)
-    live.answer("ask_service", service=OFFER)
-    live.answer("ask_elder", consent=YES)
     live.answer("commit", commit={"result": "confirmed"})
     live.answer("tell_elder")
     live.quiet()
     assert live.w.one("select outcome || status from errands") == "doneclosed"
-    before, after = (v for purpose, v in live.rang if purpose in ("ask_service", "commit"))
-    assert "blue" in before["brief"] and "Testa" not in json.dumps(before)
-    assert "Testa Person" in after["may_share"] and "Rose" not in json.dumps(after)
+    shop = live.rang[0][1]
+    assert "blue" in shop["brief"] and "Testa Person" in shop["may_share"] and "Rose" not in json.dumps(shop)
 
 
 # ---- the loop ---------------------------------------------------------------------------
@@ -186,8 +149,8 @@ def test_every_decision_is_saved_with_what_the_model_saw_and_what_it_cost(live):
     ).fetchall()
     assert rows and len(rows) == live.w.one("select count(*) from decisions")
     first = rows[0]
-    assert first["tool"] == "call_service" and first["allowed"] and first["errand_id"]
-    assert "call_service" in [offer["name"] for offer in first["offered"]]
+    assert first["tool"] == "commit" and first["allowed"] and first["errand_id"]
+    assert "commit" in [offer["name"] for offer in first["offered"]]
     assert first["input_summary"]["person_name"] == "Testa Person"
     assert (first["latency_ms"], first["tokens_in"], first["tokens_out"], first["cost_paise"]) == (
         700,
@@ -209,7 +172,7 @@ def test_a_model_that_cannot_choose_leaves_it_to_the_family_and_she_is_told(live
     def wrong(state, offers):
         if how == "down":
             raise ModelUnavailable
-        return loop.Decision(tool="commit", arguments={"offer": 1}, usage=USAGE)
+        return loop.Decision(tool="commit", arguments={"errand": 99}, usage=USAGE)
 
     fake_models.decide = wrong
     live.w.errand()
@@ -223,14 +186,14 @@ def test_a_model_that_cannot_choose_leaves_it_to_the_family_and_she_is_told(live
 
 
 def test_what_she_cancels_while_the_model_thinks_is_not_done(live, fake_models):
-    errand, offer, _ = live.w.approved()
+    errand = live.w.errand()
 
     def slow(state, offers):
         live.tx.execute(
             "update errands set status = 'closed', outcome = 'cancelled', closed_at = now() where id = %s",
             [errand],
         )
-        return loop.Decision(tool="commit", arguments={"offer": offer}, usage=USAGE)
+        return loop.Decision(tool="commit", arguments={"errand": errand}, usage=USAGE)
 
     fake_models.decide = slow
     live.w.new_wake()
@@ -301,51 +264,16 @@ def test_two_people_with_the_same_pharmacy_share_nothing(live):
     other.errand(contact_id=other.contact(phone=phone), details={"items": "rye bread"})
     live.tx.execute("update wakeups set status = 'done'")
     w.new_wake()
-    live.answer("ask_service", service=OFFER)
+    live.answer("commit", commit={"result": "confirmed", "when_text": "Tuesday"})
     state = other.state()
-    assert "goat" not in state.model_dump_json() and "milk" not in state.model_dump_json()
-    assert state.errands[0].offer_id is None
+    assert "goat" not in state.model_dump_json() and "Tuesday" not in state.model_dump_json()
+    assert state.errands[0].commitment is None
     assert "rye" not in w.state().model_dump_json()
-
-
-@pytest.mark.parametrize("missed", [0, 2])
-def test_an_order_stopped_because_her_yes_grew_old_starts_again_with_a_new_offer(live, missed):
-    """Delivery cancels such a call at the moment of sending; nobody was rung, so nobody was unreachable."""
-    errand, offer, commitment = live.w.committed("not_placed")
-    live.w.missed("commit", errand, times=missed, commitment_id=commitment)
-    old = {"state": "cancelled", "cancel_reason": "her yes is too old"}
-    live.w.call("commit", errand, commitment_id=commitment, **old)
-    live.at(clock.now() + timedelta(hours=12))
-    live.at(clock.now().replace(hour=10) + timedelta(days=1))
-    live.w.new_wake("conversation_ended")
-    live.answer("ask_service", service=OFFER)
-    live.answer("ask_elder", consent=YES)
-    live.answer("commit", commit={"result": "confirmed"})
-    assert live.w.one("select count(*) from commitments where offer_id = %s", offer) == 1
-    live.answer("tell_elder")
-    live.quiet()
-    assert live.w.one("select outcome from errands") == "done"
-
-
-def test_a_yes_from_last_evening_is_not_used_to_try_the_order_again(live):
-    live.at("2027-01-10 19:00")
-    errand, offer, commitment = live.w.committed()
-    live.w.missed("commit", errand, commitment_id=commitment)
-    live.at("2027-01-11 10:00")
-    assert live.w.refusal("commit", offer=offer)
-    live.w.new_wake("deferred")
-    live.answer("ask_service", service=OFFER)
-    assert live.w.one("select status from commitments") == "not_placed"
-    live.answer("ask_elder", consent=YES)
-    live.answer("commit", commit={"result": "confirmed"})
-    live.answer("tell_elder")
-    live.quiet()
-    assert live.w.one("select outcome from errands") == "done"
 
 
 @pytest.mark.parametrize("state, replaced", [("queued", True), ("active", False)])
 def test_a_change_stops_an_order_that_has_not_gone_out_yet(live, fake_models, state, replaced):
-    errand, _, _ = live.w.committed(call={"state": state})
+    errand, _ = live.w.committed(call={"state": state})
     change = Change(errand_id=errand, action="update", details={"items": "3 litres of milk"})
     item = live.w.item("change", change=change)
     seen = []
@@ -388,7 +316,7 @@ def test_a_full_stop_asks_no_model_every_two_minutes(live, fake_models):
     assert live.w.one("select count(*) from wakeups where due_at = 'infinity'") == 1
     fake_models.decide = model
     actions.start_everything(live.tx)
-    live.next("ask_service")
+    live.next("commit")
 
 
 def test_a_number_that_stays_busy_asks_no_model_either(live, fake_models):
@@ -402,8 +330,8 @@ def test_a_number_that_stays_busy_asks_no_model_either(live, fake_models):
     assert live.w.one("select outcome from errands") is None
 
 
-def test_an_order_nobody_answered_is_still_unreachable_however_old_her_yes_is(live):
-    errand, _, commitment = live.w.committed("not_placed")
+def test_an_order_nobody_answered_is_unreachable(live):
+    errand, commitment = live.w.committed("not_placed")
     live.w.missed("commit", errand, times=3, commitment_id=commitment)
     live.at(clock.now() + timedelta(days=1))
     live.w.new_wake("conversation_ended")

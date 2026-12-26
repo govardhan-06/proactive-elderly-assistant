@@ -185,7 +185,7 @@ def ask(request: Request, session: FamilyForm, text: Text = ""):
     with db.transaction() as tx:
         if problem:
             return person_page(request, session, "now", tx, problem=problem, form={"text": text})
-        actions.submit_request(tx, session["id"], text, channel="web", from_role="family", trust="family")
+        actions.submit_request(tx, session["id"], text, channel="web", from_role="family")
     return go("/", "asked")
 
 

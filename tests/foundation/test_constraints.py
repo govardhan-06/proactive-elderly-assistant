@@ -24,4 +24,4 @@ def test_the_database_refuses_and_accepts_what_each_check_says(empty_database):
             if happened.startswith("refused") != expect_refusal:
                 wrong.append((label, happened))
     assert not wrong
-    assert (len(refused), len(parts) - len(refused)) == (50, 16)
+    assert (len(refused), len(parts) - len(refused)) == (40, 15)

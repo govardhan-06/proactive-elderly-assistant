@@ -29,7 +29,10 @@ CALLER_FIELDS = ("caller_status", "speaking_to", "known_facts", "errand_guide")
 CALLER_COLUMNS = {
     "phone_number": {"column_name": "phone"},
     "app_variables": {name: {"column_name": name} for name in CALLER_FIELDS},
-    "app_overrides": {"initial_language_name": {"column_name": "language"}},
+    "app_overrides": {
+        "initial_language_name": {"column_name": "language"},
+        "initial_bot_message": {"column_name": "opening"},
+    },
 }
 ROLES = {"agent": "agent", "assistant": "agent", "user": "user"}
 NEEDED = (
@@ -72,7 +75,8 @@ class SarvamChannel:
                 },
                 "agent_variables": {name: out.variables.get(name, "") for name in VOICE_VARIABLES}
                 | {"ref": out.ref},
-                "app_overrides": {"initial_language_name": out.language},
+                "app_overrides": {"initial_language_name": out.language}
+                | ({"initial_bot_message": out.opening} if out.opening else {}),
             },
             "user_config": {"user_phone_number": out.to_number},
             "webhook_config": {
@@ -186,11 +190,12 @@ class SarvamChannel:
 
 def _callers_csv(users: list[dict[str, Any]]) -> str:
     file = io.StringIO()
-    writer = csv.DictWriter(file, ["phone", "language", *CALLER_FIELDS])
+    writer = csv.DictWriter(file, ["phone", "language", "opening", *CALLER_FIELDS])
     writer.writeheader()
     for user in users:
-        language = user.get("app_overrides", {}).get("initial_language_name", "")
-        writer.writerow({"phone": user["user_phone_number"], "language": language} | user["app_variables"])
+        first = user.get("app_overrides", {})
+        row = {"language": first.get("initial_language_name"), "opening": first.get("initial_bot_message")}
+        writer.writerow({"phone": user["user_phone_number"]} | row | user["app_variables"])
     return file.getvalue()
 
 

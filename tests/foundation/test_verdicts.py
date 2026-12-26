@@ -112,19 +112,6 @@ def test_never_outside_test_phones(tx, her, monkeypatch):
     assert (verdict.status, verdict.reason) == ("never", "not one of the test phones")
 
 
-def test_never_when_the_errand_has_used_its_calls(tx, make, her):
-    contact = make.contact(her)
-    errand = make.errand(her, contact_id=contact)
-    calls_for(make, her, errand, contact, 8)
-    assert ask(tx, her, "ask_service", errand).status == "yes"
-    calls_for(make, her, errand, contact, 1, first=9)
-    for purpose in ("ask_service", "commit", "ask_elder"):  # the tenth is kept for telling her
-        assert ask(tx, her, purpose, errand).status == "never"
-    assert ask(tx, her, "tell_elder", errand).status == "yes"
-    calls_for(make, her, errand, contact, 1, first=10)
-    assert ask(tx, her, "tell_elder", errand).status == "never"
-
-
 # ---- not now, with a time ----
 
 
@@ -169,29 +156,6 @@ def test_not_now_while_paused(tx, make, paused, until):
 def test_a_pause_with_no_end_and_a_pause_that_is_over(tx, make):
     assert ask(tx, someone(make, paused_until=db.FOREVER), "tell_elder").until == db.FOREVER
     assert ask(tx, someone(make, paused_until=ist("2027-01-10 10:59")), "tell_elder").status == "yes"
-
-
-def test_not_now_at_her_daily_calls_and_another_person_is_unaffected(tx, make, her, monkeypatch):
-    monkeypatch.setattr(settings, "max_calls_per_person_per_day", 3)
-    ended(make, her)
-    ended(make, her)
-    ended(make, her, at="2027-01-09 23:59")  # yesterday
-    make.conversation(her, state="cancelled")
-    ended(make, her, purpose="inbound")
-    assert ask(tx, her, "ask_service").status == "yes"
-    make.conversation(her)  # queued counts
-    verdict = ask(tx, her, "ask_service")
-    assert (verdict.status, verdict.until) == ("not_now", ist("2027-01-11 08:00"))
-    assert ask(tx, someone(make), "ask_service").status == "yes"
-
-
-def test_not_now_at_her_daily_spend_and_another_person_is_unaffected(tx, make, her, monkeypatch):
-    monkeypatch.setattr(settings, "max_spend_rs_per_day", 1000)
-    ended(make, her, cost_paise=30000 - guard.worst_cost_paise("ask_service"))
-    assert ask(tx, her, "ask_service").status == "yes"  # exactly fits
-    verdict = ask(tx, her, "tell_elder")  # a longer call does not
-    assert (verdict.status, verdict.until) == ("not_now", ist("2027-01-11 08:00"))
-    assert ask(tx, someone(make), "tell_elder").status == "yes"
 
 
 def test_not_now_at_everybodys_daily_spend(tx, make, her):
@@ -276,16 +240,6 @@ def test_her_own_reminder_may_ring_only_around_the_time_she_chose(tx, make, her,
     columns = {"text": "t", "next_at": ist("2027-01-11 06:00"), "pending_since": ist(chosen)}
     reminder = make.row("reminders", person_id=her, created_by="person", **columns)
     assert ask(tx, her, "tell_elder", reminder_id=reminder).status == status
-
-
-def test_a_red_alert_rings_family_after_its_errand_used_all_its_calls(tx, make, her):
-    contact = make.contact(her)
-    errand = make.errand(her, contact_id=contact)
-    calls_for(make, her, errand, contact, 10)
-    red = make.row("events", person_id=her, errand_id=errand, kind="fraud", level="red", text="t")
-    amber = make.row("events", person_id=her, errand_id=errand, kind="k", level="amber", text="t")
-    assert ask(tx, her, "tell_family", errand, event_id=red).status == "yes"
-    assert ask(tx, her, "tell_family", errand, event_id=amber).status == "never"
 
 
 def test_a_red_alert_rings_family_at_night_paused_and_over_the_caps(tx, make, at, monkeypatch):

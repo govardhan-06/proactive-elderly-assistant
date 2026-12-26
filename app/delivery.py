@@ -1,4 +1,4 @@
-"""Places queued calls and takes in what comes back. Decides nothing about consent, errands or what is next.
+"""Places queued calls and takes in what comes back. Decides nothing about errands or what is next.
 
 A call is sent at most once. From the moment its row is `starting` it may have been placed, so anything
 unclear is looked up by `ref`, never sent again. `claimed_until` on a `starting` or `active` row is when
@@ -26,7 +26,6 @@ log = logging.getLogger(__name__)
 
 TO_SERVICES = ("ask_service", "commit")
 LOOKUPS = 3
-YES_LASTS = timedelta(hours=12)  # the same limit as the agent's
 TRIES_BEFORE_ALERT = 5  # about 10 minutes
 # A call to us may hold a "cancel", so it is tried hourly for longer than a yes given before it can last.
 INBOUND_TRIES = TRIES_BEFORE_ALERT + 13
@@ -85,10 +84,6 @@ def _claim(conversation_id: int) -> dict | None:
         if call is None:
             return None
         if call["purpose"] == "commit":
-            if _yes_is_too_old(tx, call):
-                _cancel(tx, call, "the yes is too old")
-                _wake(tx, call, "cancelled")
-                return None
             if _her_call_is_waiting(tx, call["person_id"]):
                 return None  # she may have changed her mind; the scan tries again
         verdict = guard.may_contact(
@@ -127,24 +122,6 @@ def _cancel(tx: db.Tx, call: dict, reason: str) -> None:
         " started_at = null, claimed_until = null where id = %s",
         [reason, call["id"]],
     )
-
-
-def _yes_is_too_old(tx: db.Tx, call: dict) -> bool:
-    """Then nothing was placed, unless an earlier call for the same yes may have done it."""
-    old = tx.execute(
-        "select 1 from commitments m join consents s on s.id = m.consent_id"
-        " where m.id = %s and s.created_at <= %s",
-        [call["commitment_id"], clock.now() - YES_LASTS],
-    ).fetchone()
-    if old:
-        tx.execute(
-            "update commitments set status = 'not_placed', updated_at = %(now)s"
-            " where id = %(id)s and status = 'placing' and not exists (select 1 from conversations"
-            "   where commitment_id = %(id)s"
-            "   and (state in ('starting', 'active', 'lost') or result = 'connected'))",
-            {"now": clock.now(), "id": call["commitment_id"]},
-        )
-    return bool(old)
 
 
 def _her_call_is_waiting(tx: db.Tx, person_id: int) -> bool:

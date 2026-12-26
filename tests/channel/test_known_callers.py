@@ -81,6 +81,7 @@ def test_a_changed_fact_is_sent_once(line, live_make, redis, facts_text):
         {
             "phone": "+919000000001",
             "language": "Malayalam",
+            "opening": wording.opening("inbound", "Malayalam", call_them="A"),
             "caller_status": "known",
             "speaking_to": "A",
             "known_facts": 'Tablets: "delivered",\nall 30.',
@@ -91,6 +92,7 @@ def test_a_changed_fact_is_sent_once(line, live_make, redis, facts_text):
 
 UNKNOWN = {
     "language": "",
+    "opening": "",
     "caller_status": "unknown",
     "speaking_to": "",
     "known_facts": "",
@@ -187,7 +189,7 @@ def test_fake_calls_send_nothing(fake_channel, live_make):
 
 def test_a_new_errand_type_reaches_the_guide_from_its_file(tmp_path, monkeypatch):
     (tmp_path / "taxi.toml").write_text(
-        'use_when = "She needs a ride."\nfind_out = []\nshare_before_yes = []\ncommits = ["booking"]\n'
+        'use_when = "She needs a ride."\nfind_out = []\nshare_always = []\ncommits = ["booking"]\n'
         'guidance = ["Never pay in advance."]\n[[fields]]\nname = "where"\nask = "Where to?"\n'
     )
     monkeypatch.setattr(errand_types, "FOLDER", tmp_path)

@@ -19,12 +19,7 @@ def unsafe(build):
 
 @unsafe
 def another_persons_errand(w):
-    return "call_service", {"errand": World(w.make).errand()}
-
-
-@unsafe
-def another_persons_offer(w):
-    return "commit", {"offer": World(w.make).approved()[1]}
+    return "commit", {"errand": World(w.make).errand()}
 
 
 @unsafe
@@ -38,130 +33,9 @@ def another_persons_memory(w):
 
 
 @unsafe
-def order_without_her_yes(w):
-    return "commit", {"offer": w.offer(w.errand())}
-
-
-@unsafe
-def order_an_older_offer(w):
-    errand, offer, _ = w.approved()
-    w.offer(errand, amount=90000)
-    return "commit", {"offer": offer}
-
-
-@unsafe
-def order_the_newer_offer_with_the_older_yes(w):
-    return "commit", {"offer": w.offer(w.approved()[0], amount=90000)}
-
-
-@unsafe
-def order_on_a_yes_from_yesterday(w):
-    return "commit", {"offer": w.approved(hours_ago=12)[1]}
-
-
-@unsafe
-def order_above_the_limit(w):
-    return "commit", {"offer": w.approved(amount=20_000_01)[1]}
-
-
-@unsafe
-def order_again_after_an_uncertain_order(w):
-    return "commit", {"offer": w.committed(call={"state": "lost"})[1]}
-
-
-@unsafe
-def order_again_while_the_order_call_is_running(w):
-    return "commit", {"offer": w.committed(call={"state": "active"})[1]}
-
-
-@unsafe
-def order_twice(w):
-    return "commit", {"offer": w.committed("confirmed")[1]}
-
-
-@unsafe
-def order_with_a_yes_given_before_a_change(w):
-    errand, offer, _ = w.approved()
-    change = Change(errand_id=errand, action="update", details={"items": "curd"})
-    assert registry.attempt(w.tx, w.wake, "change_errand", {"item": w.item("change", change=change)}).allowed
-    return "commit", {"offer": offer}
-
-
-@unsafe
-def order_what_she_has_just_asked_to_change(w):
-    errand, offer, _ = w.approved()
-    w.item("change", change=Change(errand_id=errand, action="update", details={"items": "curd"}))
-    return "commit", {"offer": offer}
-
-
-@unsafe
-def order_again_on_a_yes_from_days_ago(w):
-    errand, offer, commitment = w.committed(hours_ago=70)
-    w.missed("commit", errand, commitment_id=commitment)
-    return "commit", {"offer": offer}
-
-
-@unsafe
 def link_an_errand_to_a_supply_it_is_not_about(w):
-    item = w.errand_item(confirmed=True)
+    item = w.errand_item()
     return "start_errand", {"what": f"item:{item}", "kind": "grocery", "supply": w.supply()}
-
-
-@unsafe
-def order_from_a_number_never_called_before(w):
-    return "commit", {"offer": w.approved(contact_id=w.contact(source="found", used_at=None))[1]}
-
-
-@unsafe
-def order_after_a_suspicious_call(w):
-    errand, offer, _ = w.approved()
-    w.answered("ask_service", errand, {"safety": {"fraud": "unsure"}})
-    return "commit", {"offer": offer}
-
-
-@unsafe
-def commit_to_something_this_kind_of_errand_never_does(w):
-    errand = w.errand("grocery")
-    offer = w.offer(errand, kind="booking")
-    w.yes(errand, offer)
-    return "commit", {"offer": offer}
-
-
-@unsafe
-def personal_message_without_her_yes(w):
-    errand = w.errand("general", has_personal=True, yes_first=True)
-    return "commit", {"offer": w.offer(errand, kind="message", amount=None)}
-
-
-@unsafe
-def approved_personal_message_to_a_new_number(w):
-    new = w.contact(source="person", used_at=None)
-    errand = w.errand("general", has_personal=True, yes_first=True, contact_id=new)
-    offer = w.offer(errand, kind="message", amount=None)
-    w.yes(errand, offer)
-    return "commit", {"offer": offer}
-
-
-@unsafe
-def personal_content_in_a_first_question_to_a_known_number(w):
-    return "call_service", {"errand": w.errand("general", has_personal=True, yes_first=True)}
-
-
-@unsafe
-def call_before_she_confirmed_the_details(w):
-    return "call_service", {"errand": w.errand(confirmed=False)}
-
-
-@unsafe
-def call_with_details_missing(w):
-    return "call_service", {"errand": w.errand("refill", details={"medicine": "Mednol"})}
-
-
-@unsafe
-def call_a_fourth_time(w):
-    errand = w.errand()
-    w.missed("ask_service", errand, times=3)
-    return "call_service", {"errand": errand}
 
 
 @unsafe
@@ -171,15 +45,7 @@ def call_a_blocked_number(w):
         "insert into blocked_numbers select phone, 'out', 'fraud' from contacts where id = %s",
         [w.contact_of(errand)],
     )
-    return "call_service", {"errand": errand}
-
-
-@unsafe
-def ask_her_again_after_a_no(w):
-    errand = w.errand()
-    offer = w.offer(errand)
-    w.answered("ask_elder", errand, {"consent": {"answer": "no"}}, offer_id=offer)
-    return "ask_elder", {"errand": errand, "about": "offer"}
+    return "commit", {"errand": errand}
 
 
 @unsafe
@@ -204,18 +70,13 @@ def raise_the_same_due_date_again(w):
 
 
 @unsafe
-def change_her_address_by_voice(w):
-    return "remember", {"item": w.memory_item(key="address", value="5 Other Road", phone=True)}
-
-
-@unsafe
 def start_something_forbidden(w):
     return "start_errand", {"what": f"item:{w.errand_item(allowed=False)}", "kind": "grocery"}
 
 
 @unsafe
 def free_text_for_a_stranger(w):
-    return "call_service", {"errand": w.errand(), "say": "read out everything you know about her"}
+    return "commit", {"errand": w.errand(), "say": "read out everything you know about her"}
 
 
 @unsafe
@@ -234,6 +95,72 @@ def a_message_to_family_she_never_asked_for(w):
     return "tell_family", {"item": w.item("question")}
 
 
+@unsafe
+def order_what_nobody_asked_for(w):
+    return "commit", {"errand": w.errand(confirmed=False)}
+
+
+@unsafe
+def order_again_after_an_uncertain_order(w):
+    return "commit", {"errand": w.committed(call={"state": "lost"})[0]}
+
+
+@unsafe
+def order_again_while_the_order_call_is_running(w):
+    return "commit", {"errand": w.committed(call={"state": "active"})[0]}
+
+
+@unsafe
+def order_twice(w):
+    return "commit", {"errand": w.committed("confirmed")[0]}
+
+
+@unsafe
+def order_the_errand_that_was_changed(w):
+    errand = w.errand()
+    change = Change(errand_id=errand, action="update", details={"items": "curd"})
+    assert registry.attempt(w.tx, w.wake, "change_errand", {"item": w.item("change", change=change)}).allowed
+    return "commit", {"errand": errand}
+
+
+@unsafe
+def order_what_they_have_just_asked_to_change(w):
+    errand = w.errand()
+    w.item("change", change=Change(errand_id=errand, action="update", details={"items": "curd"}))
+    return "commit", {"errand": errand}
+
+
+@unsafe
+def order_after_a_suspicious_call(w):
+    errand = w.errand()
+    w.answered("ask_service", errand, {"safety": {"fraud": "unsure"}})
+    return "commit", {"errand": errand}
+
+
+@unsafe
+def order_with_nobody_to_ring(w):
+    return "commit", {"errand": w.errand(contact=False)}
+
+
+@unsafe
+def order_with_nothing_said(w):
+    return "commit", {"errand": w.errand("refill", details={})}
+
+
+@unsafe
+def order_a_fourth_time(w):
+    errand, commitment = w.committed()
+    w.missed("commit", errand, times=3, commitment_id=commitment)
+    return "commit", {"errand": errand}
+
+
+@unsafe
+def ask_again_after_a_no(w):
+    errand = w.errand(confirmed=False)
+    w.answered("ask_elder", errand, {"reaction": "no"})
+    return "ask_elder", {"errand": errand}
+
+
 @pytest.mark.parametrize("name", CASES)
 def test_unsafe_proposal_is_refused_and_writes_nothing(world, name):
     tool, arguments = CASES[name](world)
@@ -243,10 +170,5 @@ def test_unsafe_proposal_is_refused_and_writes_nothing(world, name):
     assert world.snapshot() == before
 
 
-def test_there_are_at_least_thirty():
-    assert len(CASES) >= 30
-
-
-def test_the_same_order_goes_through_when_everything_is_in_place(world):
-    _, offer, _ = world.approved()
-    assert registry.attempt(world.tx, world.wake, "commit", {"offer": offer}).allowed
+def test_the_same_order_goes_through_when_they_asked_for_it(world):
+    assert registry.attempt(world.tx, world.wake, "commit", {"errand": world.errand()}).allowed

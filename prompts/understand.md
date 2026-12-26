@@ -19,6 +19,6 @@ type:
 errand:
 - kind: the closest kind below; "general" if none fits. details: only the fields of that kind.
 - contact_id: take it from the contacts list when a contact fits the name or the kind of shop. Otherwise give contact_name.
-- message: true when the call only passes something on.
-- has_personal: true when the request itself tells something private, such as an illness, a family matter or being alone.
+- wants: a clear request is enough ("one strip of Dolo", "get me milk", "call the electrician", also after "okay" to the assistant's suggestion): order, booking, cancellation or message. Asking for somebody to come is a booking and asking for something to be brought is an order, also when it is put as "tell him to ...". "How much is it?" or "do they have it?" is a question.
+- condition: only what they said themselves, such as "only if it is under 500 rupees". Never invent one.
 - forbidden: true for sending money, bank accounts, loans, passwords and emergency services.

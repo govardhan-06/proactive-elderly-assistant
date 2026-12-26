@@ -2,10 +2,9 @@
 
 load_state and errand_view return the shared shapes with extra facts for the rules in app/agent. Those
 extras are excluded from every dump, so a model sees exactly AgentState and ErrandView.
-Text that came from a service (offer_text, answers in history) is a quote, never an instruction.
+Text that came from a service (answers in history) is a quote, never an instruction.
 """
 
-import math
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,11 +13,9 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from app import clock, errand_types, guard
-from app.config import settings
-from app.contracts import AgentState, ErrandType, ErrandView, Item, Purpose, Shape, Verdict
+from app.contracts import AgentState, ErrandView, Item, Purpose, Shape, Verdict
 from app.db import FOREVER, Tx
 
-YES_LASTS = timedelta(hours=12)
 RETRY_GAP = timedelta(minutes=5)
 BUSY_GAP = timedelta(minutes=2)
 TOLD_ALREADY = ("declined", "not_approved", "cancelled")  # she said so herself
@@ -40,7 +37,6 @@ class Tries(Shape):
     unanswered: int = 0
     unclear: int = 0
     later: int = 0  # "call me later"
-    no_price: bool = False  # the last unclear one was an order without a price
     last_at: datetime | None = None
     later_at: datetime | None = None
 
@@ -49,10 +45,7 @@ class ErrandFacts(ErrandView):
     status: str = _hidden("open")
     item_id: int | None = _hidden(None)
     memory_id: int | None = _hidden(None)
-    limit_to_offer: int | None = _hidden(None)  # rupees, a little above what it cost last time
-    contact_trusted: bool = _hidden(False)  # used before, or added by setup or family
     asked_details: Tries = _hidden(Tries())
-    asked_offer: Tries = _hidden(Tries())  # about the newest offer only
     asked_service: Tries = _hidden(Tries())
     talking: bool = _hidden(False)  # a call about it is waiting, running or being read
     scheduled: bool = _hidden(False)
@@ -61,8 +54,6 @@ class ErrandFacts(ErrandView):
     answer: str | None = _hidden(None)
     fraud: str = _hidden("no")  # worst reading of any call with the service
     commitment_id: int | None = _hidden(None)
-    lapsed_commitment_id: int | None = _hidden(None)  # her yes ran out before anybody was reached
-    commitment_offer_id: int | None = _hidden(None)
     commit_failed: int = _hidden(0)  # calls that certainly did not connect
     commit_unsure: bool = _hidden(False)  # one may have connected and nobody knows what was said
     tell_tries: int = _hidden(0)
@@ -72,18 +63,12 @@ class ErrandFacts(ErrandView):
 
     @property
     def needs_details(self) -> bool:
-        return bool(
-            self.missing
-            or not self.confirmed
-            or self.contact_id is None
-            or (self.yes_first and self.offer_id is None)
-        )
+        return bool(self.missing or not self.confirmed or self.contact_id is None)
 
 
 class ItemFacts(Shape):
     channel: str
     from_role: str
-    trust: str
     conversation_id: int | None
     after_errand_id: int | None = None
     found: list[str] | None = None  # None: not searched
@@ -112,7 +97,6 @@ class State(AgentState):
     notified: list[str] = _hidden([])  # "errand:5", already on the page
     untold: list[Untold] = _hidden([])  # results and answers she has not heard
     due_task: dict[str, Any] | None = _hidden(None)  # the ErrandDraft of due_reminder_id
-    unprompted_left: int = _hidden(0)
     may_ring_her: Verdict = _hidden(Verdict(status="never"))
     may_ring_family: Verdict = _hidden(Verdict(status="never"))
 
@@ -138,7 +122,6 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
         " order by c.id",
         [person_id, today - timedelta(days=14)],
     ).fetchall()
-    unprompted_left = settings.max_unprompted_per_day - sum(row["created_at"] >= today for row in unprompted)
 
     phone_open = _may_ring(tx, person_id, person["phone"], "tell_elder", now)
     may_ring_her = _after_gap(phone_open, _last_missed_by_her(tx, person_id), now)
@@ -147,7 +130,7 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
         "select id from errands where person_id = %s and status = 'open' order by id", [person_id]
     ).fetchall():
         errand = errand_view(tx, row["id"])
-        _add_verdicts(tx, person, errand, phone_open, may_ring_her, unprompted_left, now)
+        _add_verdicts(tx, person, errand, phone_open, may_ring_her, now)
         errands.append(errand)
 
     items, facts, bad, untold_answers = _items(tx, person_id, now)
@@ -233,7 +216,6 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
             if e.outcome and not e.told
         ]
         + untold_answers,
-        unprompted_left=unprompted_left,
         may_ring_her=may_ring_her,
         may_ring_family=_may_ring(tx, person_id, person["family_phone"], "tell_family", now)
         if person["family_phone"]
@@ -244,7 +226,7 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
 def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
     """Any errand, open or closed. Use its public fields; the rest is for the agent's rules."""
     e = tx.execute(
-        "select e.*, p.timezone, c.name as contact_name, c.used_at, c.source as contact_source"
+        "select e.*, p.timezone, c.name as contact_name, c.used_at"
         " from errands e join people p on p.id = e.person_id"
         " left join contacts c on c.id = e.contact_id where e.id = %s",
         [errand_id],
@@ -252,22 +234,14 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
     if e is None:
         raise LookupError(f"no errand {errand_id}")
     kind = errand_types.load().get(e["kind"])
-    supply = tx.execute("select data from memory where id = %s", [e["memory_id"]]).fetchone()
     calls = tx.execute(
         f"select c.*, {RUNNING} as running, coalesce(ended_at, started_at, created_at) as at"
         " from conversations c where errand_id = %s and purpose <> 'inbound' and state <> 'cancelled'"
         " order by id",
         [errand_id],
     ).fetchall()
-    offer = tx.execute(
-        "select o.*, s.created_at as said_yes_at from offers o left join consents s on s.offer_id = o.id"
-        " where o.errand_id = %s order by o.id desc limit 1",
-        [errand_id],
-    ).fetchone()
     commitment = tx.execute(
-        "select id, offer_id, status, amount_paise, when_text from commitments"
-        " where errand_id = %s order by id desc limit 1",
-        [errand_id],
+        "select * from commitments where errand_id = %s order by id desc limit 1", [errand_id]
     ).fetchone()
     telling = tx.execute(
         "select coalesce(bool_or(t.told), false) as told,"
@@ -280,27 +254,6 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         "select 1 from wakeups where errand_id = %s and status = 'pending' and reason = 'scheduled'",
         [errand_id],
     ).fetchone()
-
-    lapsed = None
-    if offer:
-        too_old = offer["said_yes_at"] and offer["said_yes_at"] <= clock.now() - YES_LASTS
-        used = commitment and commitment["offer_id"] == offer["id"]
-        if used and too_old and e["outcome"] is None and commitment["status"] in ("placing", "not_placed"):
-            tried = [c for c in calls if c["commitment_id"] == commitment["id"]]
-            used = len(tried) >= 3 or any(c["running"] or c["result"] == "connected" for c in tried)
-            used = used or any(c["state"] == "lost" for c in tried)
-            lapsed = None if used else commitment  # it reached nobody
-        elif commitment and not used and commitment["status"] == "not_placed":
-            lapsed = commitment  # and there has been a new offer since
-        # an unused yes runs out, and its offer with it: there is one consent per offer
-        if (too_old and not used) or offer["contact_id"] != e["contact_id"]:  # or its number was replaced
-            offer = None
-    if lapsed:
-        commitment = None
-    if offer and commitment and commitment["status"] == "confirmed":  # what they said, over what was agreed
-        real = {k: commitment[k] for k in ("amount_paise", "when_text") if commitment[k] is not None}
-        offer |= real | ({"is_limit": False} if "amount_paise" in real else {})
-    offer_id = offer["id"] if offer else None
 
     done = [c for c in calls if not c["running"]]
     asks = [c for c in done if c["purpose"] == "ask_elder"]
@@ -326,19 +279,13 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         contact_name=e["contact_name"] or wanted_contact,
         contact_is_new=e["contact_id"] is not None and e["used_at"] is None,
         confirmed=e["confirmed_at"] is not None,
-        yes_first=e["yes_first"],
-        has_personal=e["has_personal"],
         after_errand_id=e["after_errand_id"],
         schedules_left=3 - e["schedules_used"],
         searched=e["searched_at"] is not None,
-        offer_id=offer_id,
-        offer_kind=offer and offer["kind"],
-        offer_text=offer and offer["what"],
-        offer_amount_paise=offer and offer["amount_paise"],
-        offer_when=offer and offer["when_text"],
-        offer_is_limit=bool(offer and offer["is_limit"]),
-        consent=bool(offer and offer["said_yes_at"]),
+        wants=e["wants"],
         commitment=commitment and commitment["status"],
+        price_paise=commitment and commitment["amount_paise"],
+        when_text=commitment and commitment["when_text"],
         tries={
             purpose: n
             for purpose in ("ask_elder", "ask_service", "commit")
@@ -353,42 +300,20 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         status=e["status"],
         item_id=e["item_id"],
         memory_id=e["memory_id"],
-        limit_to_offer=limit_to_offer(supply["data"]) if supply else None,
-        contact_trusted=e["used_at"] is not None or e["contact_source"] in ("setup", "family"),
-        asked_details=_count([c for c in asks if c["offer_id"] is None]),
-        asked_offer=_count([c for c in asks if offer_id and c["offer_id"] == offer_id]),
+        asked_details=_count(asks),
         asked_service=_count(service, ZoneInfo(e["timezone"])),
         talking=talking,
         scheduled=scheduled is not None,
-        she_said_no=any(_said_no(c, offer_id) for c in asks),
+        she_said_no=any(_said_no(c) for c in asks),
         service_said=replies[-1] if replies else None,
         answer=e["answer"],
         fraud="yes" if "yes" in frauds else "unsure" if "unsure" in frauds else "no",
         commitment_id=commitment and commitment["id"],
-        lapsed_commitment_id=lapsed and lapsed["id"],
-        commitment_offer_id=commitment and commitment["offer_id"],
         commit_failed=sum(c["state"] == "ended" and c["result"] != "connected" for c in commits),
-        # an order that was replaced or refused is settled; it must not hold up a newer yes
-        commit_unsure=bool(commitment)
-        and commitment["status"] not in ("superseded", "refused")
-        and any(c["state"] == "lost" or c["result"] == "connected" for c in commits),
+        commit_unsure=any(c["state"] == "lost" or c["result"] == "connected" for c in commits),
         tell_tries=telling["tries"],
         unprompted=e["started_by"] == "agent" and e["reminder_id"] is None and e["confirmed_at"] is None,
     )
-
-
-def limit_to_offer(supply: dict[str, Any]) -> int | None:
-    """About 10% above the last price in memory.data, in whole tens of rupees."""
-    try:
-        return math.ceil(float(supply.get("last_price_rs") or "") * 1.1 / 10) * 10
-    except (ValueError, OverflowError):
-        return None
-
-
-def shared_fields(person: dict, details: dict[str, str], kind: ErrandType) -> list[str]:
-    """What she is told the service will hear: the fields of this errand type that have a value."""
-    known = details | {"person_name": person["name"], "address": person["address"]}
-    return [name for name in dict.fromkeys(kind.share_before_yes + kind.share_after_yes) if known.get(name)]
 
 
 def save_items(tx: Tx, request_id: int, items: list[Item]) -> list[int]:
@@ -424,7 +349,7 @@ def save_items(tx: Tx, request_id: int, items: list[Item]) -> list[int]:
 def private_values(tx: Tx, person_id: int) -> list[str]:
     """What nobody outside may hear by accident: her name, address and phone, and her family's."""
     p = tx.execute("select * from people where id = %s", [person_id]).fetchone()
-    names = [n for name in (p["name"], p["family_name"]) if name for n in [name, *name.split()]]
+    names = [n for name in (p["name"], p["called"], p["family_name"]) if name for n in [name, *name.split()]]
     return [v for v in [*names, *address_parts(p), p["phone"], p["family_phone"]] if v and len(v) > 1]
 
 
@@ -448,27 +373,21 @@ def _count(calls: list[dict], tz: tzinfo = UTC) -> Tries:
     tries = Tries(last_at=calls[-1]["at"] if calls else None)
     for call in calls:
         service = (call["reading"] or {}).get("service") or {}
-        result, offer = service.get("result"), service.get("offer")
-        priced = offer and (offer["kind"] != "order" or offer.get("amount_paise") is not None)
+        result = service.get("result")
         if call["result"] != "connected":  # a lost call has no result
             tries.unanswered += 1
         elif result == "call_later":
             tries.later += 1
             later = service.get("call_later_at")
             tries.later_at = _aware(datetime.fromisoformat(later), tz) if later else None
-        elif result not in ("answer", "refused") and not (result == "offer" and priced):
+        elif result not in ("answer", "refused"):
             tries.unclear += 1
-            tries.no_price = offer is not None and not priced
     return tries
 
 
-def _said_no(call: dict, offer_id: int | None) -> bool:
+def _said_no(call: dict) -> bool:
     reading = call["reading"] or {}
-    if not reading.get("identity_confirmed") or reading.get("handed_over"):
-        return False
-    if call["offer_id"] is None:
-        return reading.get("reaction") == "no"
-    return call["offer_id"] == offer_id and (reading.get("consent") or {}).get("answer") == "no"
+    return reading.get("reaction") == "no" and not reading.get("wrong_person")
 
 
 def _last_result(done: list[dict]) -> str | None:
@@ -520,15 +439,11 @@ def _add_verdicts(
     errand: ErrandFacts,
     phone_open: Verdict,
     may_ring_her: Verdict,
-    unprompted_left: int,
     now: datetime,
 ) -> None:
     her = may_ring_her
     if her.status == "yes":
         her = _may_ring(tx, person["id"], person["phone"], "ask_elder", now, errand.id)
-    if her.status == "yes" and errand.unprompted and unprompted_left <= 0:
-        tomorrow = datetime.combine(now.date() + timedelta(days=1), time(), now.tzinfo)
-        her = Verdict(status="not_now", reason="enough of its own ideas for today", until=tomorrow)
     errand.may_ring_her = her
     if errand.contact_id is None:
         return
@@ -536,7 +451,7 @@ def _add_verdicts(
     verdict = _may_ring(tx, person["id"], number, "ask_service", now, errand.id)
     if verdict.status == "yes" and (phone_open.until or phone_open.status == "never"):
         verdict = phone_open
-    if errand.consent:  # the next call to them is the commit
+    if errand.wants:  # the next call to them is the commit
         last = tx.execute(
             "select max(coalesce(ended_at, started_at, created_at)) as at from conversations"
             " where commitment_id = %s and state <> 'cancelled'",
@@ -554,7 +469,7 @@ def _items(
 ) -> tuple[list[tuple[int, Item]], dict[int, ItemFacts], list[int], list[Untold]]:
     items, facts, bad, untold = [], {}, [], []
     for row in tx.execute(
-        "select i.id, i.type, i.data, i.after_errand_id, r.channel, r.from_role, r.trust, r.conversation_id,"
+        "select i.id, i.type, i.data, i.after_errand_id, r.channel, r.from_role, r.conversation_id,"
         " rings.*, tellings.*"
         " from items i join requests r on r.id = i.request_id"
         f" cross join lateral (select count(*) filter (where {OVER} and c.heard is not true) as tries,"
@@ -587,7 +502,6 @@ def _items(
         facts[row["id"]] = ItemFacts(
             channel=row["channel"],
             from_role=row["from_role"],
-            trust=row["trust"],
             conversation_id=row["conversation_id"],
             after_errand_id=row["after_errand_id"],
             found=row["data"].get("found"),

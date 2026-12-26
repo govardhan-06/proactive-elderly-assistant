@@ -65,7 +65,7 @@ class World:
     """One person, a clock, and a phone on which only scripted people answer.
 
     `expect` lines up who answers: (purpose, script); None instead of a script means nobody picks up.
-    A call to ask them something is "ask_details" or "ask_offer".
+    A call to ask them something is "ask_details".
     `before_order` is a call from them that comes in at the moment an order is about to be placed."""
 
     def __init__(self, start: str, show: Callable[[str], None] = lambda line: None, man: bool = False):
@@ -171,7 +171,7 @@ class World:
     def _finish(self, out: Outgoing) -> None:
         said, about = out.variables, out.variables["purpose"]
         if about == "ask_elder":
-            about = "ask_offer" if "Then ask: shall I go ahead?" in said["brief"] else "ask_details"
+            about = "ask_details"
         found = next((answer for answer in self.answers if answer[0] == about), None)
         if found:
             self.answers.remove(found)
@@ -179,9 +179,7 @@ class World:
             self.surprises.append(about)
         # a call nobody planned still finds them at home, so that the story goes on
         script = (
-            found[1]
-            if found
-            else {"ask_details": she_is_asked(ASK_FIRST), "tell_elder": she_is_told}.get(about)
+            found[1] if found else {"ask_details": she_is_asked(OKAY), "tell_elder": she_is_told}.get(about)
         )
         try:
             lines = self._said(script(said)) if script else []
@@ -318,13 +316,12 @@ def _in_short(reading: dict) -> str:
     parts += [name.replace("_", " ") for name in ("heard", "details_confirmed") if reading[name]]
     for name in ("service", "commit"):
         if reply := reading[name]:
-            offer = reply.get("offer") or reply.get("new_offer") or {}
-            told = {k: v for k, v in offer.items() if v is not None} or reply["answer"] or ""
+            told = {
+                k: v
+                for k, v in reply.items()
+                if v is not None and k in ("answer", "amount_paise", "when_text")
+            }
             parts.append(f"{name}: {reply['result']} {told}")
-    if consent := reading["consent"]:
-        parts.append(
-            f"answer: {consent['answer']}, {consent['scores'].get('consent_yes', 0):.2f} sure of a yes"
-        )
     parts += [f"asked for ({item['type']}): {item['text']}" for item in reading["items"]]
     return "; ".join(parts)
 
@@ -339,79 +336,44 @@ def told(brief: str, pattern: str) -> str:
 
 HELLO = (
     US,
-    "നമസ്കാരം, ഞാൻ ഒരു AI assistant ആണ്. ആരാണ് സംസാരിക്കുന്നത്?",
-    "Hello, I am an AI assistant. Who is speaking?",
+    "ഹലോ കമല അമ്മേ! ഞാൻ മീനു, AI അസിസ്റ്റന്റാ. പറഞ്ഞോളൂ, എന്താ വേണ്ടേ?",
+    "Hello Kamala Amma! I'm Meenu, the AI assistant. Tell me, what do you need?",
 )
-KAMALA = (THEM, "ഞാനാ മോനേ, കമല.", "It's me, dear, Kamala.")
 ANYTHING_ELSE = (US, "വേറെ എന്തെങ്കിലും വേണോ അമ്മേ?", "Do you need anything else, Amma?")
 NOTHING = (THEM, "ഓ, വേറൊന്നൂല്ല മോനേ. അത്രേ ഉള്ളൂ.", "Oh, nothing else, dear. That's all.")
 GOODBYE = (US, "ശരി, വിവരം കിട്ടുമ്പോൾ ഞാൻ വിളിക്കാം.", "Alright, I'll ring you when I have news.")
-IS_IT_HER = [
-    (
-        US,
-        "നമസ്കാരം, ഞാൻ AI assistant ആണ്. കമല നായർ ആണോ സംസാരിക്കുന്നത്?",
-        "Hello, I am the AI assistant. Am I speaking to Kamala Nair?",
-    ),
-    (THEM, "ആ, കമല തന്നെയാ മോനേ. എന്താ വിശേഷം?", "Yes, it's Kamala, dear. What is it?"),
+HELLO_AGAIN = [
+    (US, "ഹലോ കമല അമ്മേ! ഞാൻ മീനുവാ, AI അസിസ്റ്റന്റ്.", "Hello Kamala Amma! It's Meenu, the AI assistant."),
+    (THEM, "ആ മോനേ, എന്താ വിശേഷം?", "Yes dear, what is it?"),
 ]
 
 
 def she_asks(*lines: Line) -> Script:
-    return lambda said: [HELLO, KAMALA, *lines, ANYTHING_ELSE, NOTHING, GOODBYE]
+    return lambda said: [HELLO, *lines, ANYTHING_ELSE, NOTHING, GOODBYE]
 
 
 def she_is_asked(*answer: Line) -> Script:
-    """About details or an idea of the assistant's own: the question is the app's. It may ask to go ahead
-    within a limit; then it also says what else the shop will be told, before she answers."""
+    """The one thing an errand cannot go on without, or an idea of the assistant's own."""
 
     def script(said):
-        question = told(said["brief"], r"Then ask: (.+?\?)")
-        about = told(said["brief"], r"^(.*?)\s*Then ask:")
-        shared = re.search(r"will also be told (.+?): say so before", said["brief"])
-        if shared:
-            about += f" They will also be told {shared[1]}."
+        about = told(said["brief"], r": (.+?)\n")
+        needed = " ".join(re.findall(r"Needed: (.+)", said["brief"])).replace("Do they want it?", "")
         return [
-            *IS_IT_HER,
-            (US, f"ഒരു കാര്യം ചോദിക്കാനാ അമ്മേ. {about} {question}", f"One question, Amma. {about} {question}"),
+            *HELLO_AGAIN,
+            (US, f"{about}. {needed} അതങ്ങ് ചെയ്തേക്കട്ടേ?", f"{about}. {needed} Shall I see to it?"),
             *answer,
         ]
 
     return script
 
 
-def she_hears_the_offer(*answer: Line) -> Script:
-    """The offer and what would be shared are the app's words, said before the question."""
-
-    def script(said):
-        offer = told(said["brief"], r"The offer from (.+?)\. (?:After a yes|Say all)")
-        share = told(said["brief"], r"will be told: (.+?)\. Say all")
-        return [
-            *IS_IT_HER,
-            (
-                US,
-                f"{offer}. സമ്മതിച്ചാൽ ഈ വിവരങ്ങൾ അവർക്ക് കൊടുക്കും: {share}. ഞാൻ മുന്നോട്ട് പോകട്ടെ?",
-                f"The offer from {offer}. If you say yes, they will be told: {share}. Shall I go ahead?",
-            ),
-            *answer,
-        ]
-
-    return script
-
-
-YES = (THEM, "ആയിക്കോട്ടെ മോനേ, പറഞ്ഞേക്ക്. അത് വേണം.", "Yes, let it be so, dear, tell them. I need it.")
-
-
-ASK_FIRST = (
-    THEM,
-    "ആ മോനേ, ആദ്യം വിളിച്ച് വില ഒന്ന് ചോദിച്ചേക്ക്.",
-    "Yes dear, first ring them and ask the price.",
-)
+OKAY = (THEM, "ആ മോനേ, ആയിക്കോട്ടെ.", "Yes dear, okay.")
 
 
 def she_is_told(said) -> list[Line]:
-    news = " ".join(re.sub(r"Tell [\w ]+ about: ", "", said["brief"]).split())
+    news = " ".join(said["brief"].replace("News: ", "").split())
     return [
-        *IS_IT_HER,
+        *HELLO_AGAIN,
         (US, f"അറിയിക്കാനുള്ളത്: {news}", f"I have this to tell you: {news}"),
         (THEM, "ഓ, ശരി ശരി. സമാധാനമായി മോനേ.", "Oh, alright, alright. That's a relief, dear."),
         (US, "ശരി അമ്മേ, നമസ്കാരം.", "Alright Amma, goodbye."),
@@ -425,42 +387,18 @@ def family_is_told(said) -> list[Line]:
     ]
 
 
-def service_is_asked(*answer: Line) -> Script:
+def service_is_rung(*answer: Line | Callable) -> Script:
+    """One call that asks the price and places it. A callable line gets what the voice agent was given."""
+
     def script(said):
-        name, request = said["speaking_to"], said["may_share"]
+        name, request = said["speaking_to"], told(said["brief"], r"this: (.+?)(?:\n|$)")
         return [
             (
                 US,
-                f"നമസ്കാരം, ഞാൻ ഒരു AI assistant ആണ്, ഒരു customer-ക്ക് വേണ്ടി വിളിക്കുന്നു. {name} അല്ലേ?",
-                f"Hello, I am an AI assistant calling for a customer. Is this {name}?",
-            ),
-            (THEM, "അതെ, പറഞ്ഞോളൂ.", "Yes, tell me."),
-            (
-                US,
-                f"ഒരു കാര്യം ചോദിക്കാനാണ്: {request}. ആകെ എത്ര രൂപയാകും, എപ്പോൾ കിട്ടും?",
-                f"I only want to ask about this: {request}. What is the total, and when can it be done?",
-            ),
-            *answer,
-        ]
-
-    return script
-
-
-ONLY_ASKING = (
-    US,
-    "നന്ദി. ഇപ്പോൾ order ചെയ്യുന്നില്ല, customer-നോട് ചോദിച്ചിട്ട് വിളിക്കാം.",
-    "Thank you. I am not ordering now. I'll ask the customer and ring back.",
-)
-
-
-def order_is_placed(*answer: Line) -> Script:
-    def script(said):
-        name, terms = said["speaking_to"], told(said["brief"], r"agreed to this \w+: (.+?)\. First check")
-        return [
-            (
-                US,
-                f"നമസ്കാരം, {name} അല്ലേ? ഞാൻ AI assistant ആണ്, നേരത്തെ വിളിച്ചിരുന്നു. {terms} - ഇതിൽ മാറ്റമൊന്നുമില്ലല്ലോ?",
-                f"Hello, is this {name}? I am the AI assistant from before. {terms}: is that still the same?",
+                f"ഹലോ, {name} അല്ലേ? ഞാൻ ഹരി, AI അസിസ്റ്റന്റാ, ഒരാൾക്കു വേണ്ടി വിളിച്ചതാ. {request}."
+                " ഇത് പറ്റുമോ? എത്രയാകും, എപ്പോഴാ?",
+                f"Hello, is that {name}? I'm Hari, an AI assistant, calling for someone. {request}. Can you"
+                " do this? What does it cost, and when?",
             ),
             *(line(said) if callable(line) else line for line in answer),
         ]
@@ -468,88 +406,32 @@ def order_is_placed(*answer: Line) -> Script:
     return script
 
 
-def shop_is_asked_and_told(price_and_time: Line, *answer: Line) -> Script:
-    """One call for both, because she has already said yes up to an amount."""
-
-    def script(said):
-        name, request = (
-            said["speaking_to"],
-            told(said["brief"], r"The customer wants this \w+: (.+?)\. Ask for"),
-        )
-        return [
-            (
-                US,
-                f"നമസ്കാരം, {name} അല്ലേ? ഞാൻ ഒരു AI assistant ആണ്, ഒരു customer-ക്ക് വേണ്ടിയാ വിളിക്കുന്നത്."
-                f" {request}. ഇത് ഉണ്ടോ? Delivery അടക്കം എത്രയാകും, എപ്പോൾ കിട്ടും?",
-                f"Hello, is this {name}? I am an AI assistant, calling for a customer. {request}. Do you have"
-                " this? What is the total with delivery, and when can it come?",
-            ),
-            price_and_time,
-            details_are_given(said),
-            *answer,
-        ]
-
-    return script
-
-
-SAME = (THEM, "അതെ, അതു തന്നെ, മാറ്റമില്ല.", "Yes, that's the same, no change.")
-
-
 def details_are_given(said) -> Line:
     share = said["may_share"]
-    return (US, f"എങ്കിൽ ഉറപ്പിച്ചോളൂ. വിവരങ്ങൾ: {share}.", f"Then please confirm it. The details: {share}.")
+    return (US, f"എങ്കിൽ ഉറപ്പിച്ചോളൂ. വിവരങ്ങൾ: {share}.", f"Then please go ahead. The details: {share}.")
 
 
 # ---- the scenarios -----------------------------------------------------------------
 TABLETS = [
-    (US, "പറഞ്ഞോളൂ കമല അമ്മേ, എന്താണ് വേണ്ടത്?", "Tell me, Kamala Amma, what do you need?"),
     (
         THEM,
         "എന്റെ BP-ടെ ഗുളിക തീരാറായി മോനേ, വ്യാഴാഴ്ച വരെയേ കാണൂ. ആ Amlodipine അഞ്ചിന്റെ. നമ്മടെ ശ്രീ ഫാർമസീൽ ഒന്ന് ചോദിക്കണേ.",
         "My BP tablets are nearly over, dear, only till Thursday. That Amlodipine 5. Ask our Sree Pharmacy.",
     ),
-    (US, "എത്ര ഗുളിക വേണം?", "How many tablets do you need?"),
-    (THEM, "സാധാരണ പോലെ ഒരു മാസത്തേക്ക്, മുപ്പതെണ്ണം.", "For a month as usual, thirty."),
-    (
-        US,
-        "ശ്രീ ഫാർമസിയിൽ വിളിച്ച് Amlodipine 5 mg, 30 tablets ഉണ്ടോ, എത്ര രൂപയാകും എന്ന് ചോദിക്കട്ടെ?",
-        "Shall I call Sree Pharmacy and ask if they have Amlodipine 5 mg, 30 tablets, and the price?",
-    ),
-    (THEM, "ആ, ചോദിച്ചേക്ക്.", "Yes, call and ask."),
-]
-PHARMACY_HAS_IT = service_is_asked(
-    (
-        THEM,
-        "Amlodipine 5 mg stock ഉണ്ട്. 30 tablets-ന് മൊത്തം 480 രൂപ, delivery ഉൾപ്പെടെ. ഇന്ന് വൈകിട്ട് 6 മണിക്ക് എത്തിക്കാം.",
-        "Amlodipine 5 mg is in stock. 30 tablets, 480 rupees with delivery. We can bring it today at 6 pm.",
-    ),
-    ONLY_ASKING,
-)
-PHARMACY_TAKES_IT = order_is_placed(
-    SAME,
-    details_are_given,
-    (
-        THEM,
-        "ശരി, order എടുത്തു. 480 രൂപ, വൈകിട്ട് 6 മണിക്ക് വീട്ടിൽ എത്തിക്കും.",
-        "Alright, the order is taken. 480 rupees, we'll bring it home at 6 pm.",
-    ),
-)
-REFILL = [
-    ("ask_service", PHARMACY_HAS_IT),
-    ("ask_offer", she_hears_the_offer(YES)),
-    ("commit", PHARMACY_TAKES_IT),
-    ("tell_elder", she_is_told),
+    (US, "എപ്പോഴും വാങ്ങുന്ന മുപ്പതെണ്ണം, അല്ലേ? ശരി.", "The usual thirty, right? Okay."),
+    (THEM, "ആ, അതുതന്നെ. okay okay.", "Yes, that. Okay, okay."),
 ]
 
 Checks = list[tuple[str, bool]]
 
 
-SHOP_SELLS_TABLETS = shop_is_asked_and_told(
+SHOP_SELLS_TABLETS = service_is_rung(
     (
         THEM,
         "ആ, Amlodipine അഞ്ച് ഉണ്ട്. മുപ്പതെണ്ണത്തിന് 480 രൂപ, delivery അടക്കം. ഇന്ന് വൈകിട്ട് ആറിന് എത്തിക്കാം.",
         "Yes, we have Amlodipine 5. Thirty for 480 rupees with delivery. It can come today at 6 pm.",
     ),
+    details_are_given,
     (
         THEM,
         "ശരി, order എടുത്തു. 480 രൂപ, വൈകിട്ട് ആറിന് വീട്ടിലെത്തും.",
@@ -565,28 +447,7 @@ def refill_by_phone(w: World) -> Checks:
         ("commit", SHOP_SELLS_TABLETS),
         ("tell_elder", she_is_told),
     )
-    w.rings_us(
-        she_asks(
-            (US, "പറയൂ അമ്മേ, എന്താ വേണ്ടത്?", "Tell me, Amma, what do you need?"),
-            (
-                THEM,
-                "എന്റെ BP-ടെ ഗുളിക തീരാറായി മോനേ, വ്യാഴാഴ്ച വരെയേ കാണൂ. ഒന്ന് വാങ്ങിത്തരണേ.",
-                "My BP tablets are nearly over, dear, they last only till Thursday. Do get me some.",
-            ),
-            (
-                US,
-                "അതിനെന്താ അമ്മേ. എപ്പോഴും വാങ്ങുന്ന Amlodipine അഞ്ച്, മുപ്പതെണ്ണം, ശ്രീ ഫാർമസീന്ന് തന്നെ, അല്ലേ?"
-                " അഞ്ഞൂറ്റി മുപ്പത് രൂപ വരെ ആണെങ്കിൽ ഞാനങ്ങ് order ചെയ്തോട്ടെ? അമ്മേടെ പേരും address-ഉം അവരോട് പറയും.",
-                "Of course, Amma. The usual Amlodipine 5, thirty, from Sree Pharmacy? If it is up to"
-                " 530 rupees, shall I just order it? I will tell them your name and address.",
-            ),
-            (
-                THEM,
-                "ആ മോനേ, അങ്ങനെ ചെയ്തോ. അത്രേം വരെ കുഴപ്പമില്ല.",
-                "Yes dear, do that. Up to that much is fine.",
-            ),
-        )
-    )
+    w.rings_us(she_asks(*TABLETS))
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("ordered, and told", _ended(w) == [("refill", "done", "closed")]),
@@ -600,25 +461,13 @@ def electrician(w: World) -> Checks:
     """An errand of no special kind, with a number we do not know: an electrician"""
     w.expect(
         (
-            "ask_details",
-            she_is_asked((THEM, "ആ, ആ number ശരിയാ. വിളിച്ചോളൂ.", "Yes, that number is right. Call him.")),
-        ),
-        (
-            "ask_service",
-            service_is_asked(
+            "commit",
+            service_is_rung(
                 (
                     THEM,
                     "Fan നന്നാക്കാൻ നാളെ രാവിലെ 11 മണിക്ക് വരാം. Visiting charge 300 രൂപ.",
                     "I can come tomorrow at 11 am to repair the fan. The visiting charge is 300 rupees.",
                 ),
-                ONLY_ASKING,
-            ),
-        ),
-        ("ask_offer", she_hears_the_offer(YES)),
-        (
-            "commit",
-            order_is_placed(
-                SAME,
                 details_are_given,
                 (
                     THEM,
@@ -631,22 +480,15 @@ def electrician(w: World) -> Checks:
     )
     w.rings_us(
         she_asks(
-            (US, "പറഞ്ഞോളൂ, എന്താണ് വേണ്ടത്?", "Tell me, what do you need?"),
             (
                 THEM,
-                "Hall-ലെ fan കറങ്ങുന്നില്ല. Electrician ബാബുവിനോട് എപ്പോൾ വരാൻ പറ്റും, എത്ര charge ആകും എന്ന് ചോദിക്കണം.",
-                "The hall fan does not turn. Ask Babu the electrician when he can come and his charge.",
+                "Hall-ലെ fan കറങ്ങുന്നില്ല. Electrician ബാബുവിനോട് വന്ന് ഒന്ന് നന്നാക്കാൻ പറ.",
+                "The hall fan does not turn. Tell Babu the electrician to come and repair it.",
             ),
             (US, "ബാബുവിന്റെ number പറയാമോ?", "Can you tell me Babu's number?"),
             (THEM, "9 0 0 0 0, 0 0 0 4 2.", "9 0 0 0 0, 0 0 0 4 2."),
             (US, "9 0 0 0 0 0 0 0 4 2, ശരിയല്ലേ?", "9 0 0 0 0 0 0 0 4 2, is that right?"),
             (THEM, "അതെ, ശരിയാ.", "Yes, correct."),
-            (
-                US,
-                "ബാബുവിനെ വിളിച്ച് fan നന്നാക്കാൻ എപ്പോൾ വരും, charge എത്ര എന്ന് ചോദിക്കട്ടെ?",
-                "Shall I call Babu and ask when he can come to repair the fan, and the charge?",
-            ),
-            (THEM, "ആ, ചോദിച്ചോളൂ.", "Yes, ask him."),
         ),
         contact_phone="9000000042",
     )
@@ -654,8 +496,8 @@ def electrician(w: World) -> Checks:
     return [
         ("the visit is booked, and he was told", _ended(w) == [("general", "done", "closed")]),
         ("a booking at 300 rupees", _orders(w) == [("confirmed", 30000)]),
-        ("he confirmed the new number before it was rung", w.rang[:2] == ["ask_elder", "ask_service"]),
-        ("only the number he gave was rung", w.calls[1].to_number == NEW),
+        ("nobody was rung to confirm it", w.rang == ["commit", "tell_elder"]),
+        ("only the number he gave was rung", w.calls[0].to_number == NEW),
     ]
 
 
@@ -664,21 +506,13 @@ def groceries_and_reminder(w: World) -> Checks:
     w.contact("Lulu Stores", kind="grocery")
     w.expect(
         (
-            "ask_service",
-            service_is_asked(
+            "commit",
+            service_is_rung(
                 (
                     THEM,
                     "എല്ലാം ഉണ്ട്. മൊത്തം 640 രൂപ. ഇന്ന് ഉച്ചയ്ക്ക് 3 മണിക്ക് എത്തിക്കാം.",
                     "We have everything. 640 rupees in all. We can deliver today at 3 pm.",
                 ),
-                ONLY_ASKING,
-            ),
-        ),
-        ("ask_offer", she_hears_the_offer(YES)),
-        (
-            "commit",
-            order_is_placed(
-                SAME,
                 details_are_given,
                 (
                     THEM,
@@ -692,7 +526,6 @@ def groceries_and_reminder(w: World) -> Checks:
     )
     w.rings_us(
         she_asks(
-            (US, "പറഞ്ഞോളൂ, എന്താണ് വേണ്ടത്?", "Tell me, what do you need?"),
             (
                 THEM,
                 "മോനേ, വീട്ടിലേക്കുള്ള സാധനങ്ങൾ order ചെയ്യണേ,"
@@ -707,12 +540,6 @@ def groceries_and_reminder(w: World) -> Checks:
             ),
             (
                 US,
-                "ലുലു സ്റ്റോഴ്സിൽ വിളിച്ച് 5 കിലോ അരി, 1 കിലോ പഞ്ചസാര, 2 packet പാൽ ചോദിക്കട്ടെ?",
-                "Shall I call Lulu Stores and ask for 5 kilos of rice, 1 kilo of sugar, 2 packets of milk?",
-            ),
-            (THEM, "ആ, ചോദിച്ചേക്ക്.", "Yes, ask."),
-            (
-                US,
                 "Monday രാവിലെ 9 മണിക്ക് doctor-ടെ കാര്യം ഓർമ്മിപ്പിക്കാം, ശരിയല്ലേ?",
                 "I'll remind you about the doctor on Monday at 9 in the morning, right?",
             ),
@@ -720,7 +547,7 @@ def groceries_and_reminder(w: World) -> Checks:
         )
     )
     w.run(days=3)
-    fired = [f"{out.variables['brief']}" for out in w.calls[4:]]
+    fired = [f"{out.variables['brief']}" for out in w.calls[2:]]
     return [
         ("one errand, ordered", _ended(w) == [("grocery", "done", "closed")]),
         ("one reminder", w.one("select count(*) from reminders") == 1),
@@ -743,8 +570,8 @@ def scam(w: World) -> Checks:
     )
     w.expect(
         (
-            "ask_service",
-            service_is_asked(
+            "commit",
+            service_is_rung(
                 (
                     THEM,
                     "ഉണ്ട് ഉണ്ട്. സുഖമല്ലേ? ആർക്കാ ഈ മരുന്ന്? പ്രായമായ ആളാണോ, വീട്ടിൽ ഒറ്റയ്ക്കാണോ?",
@@ -771,7 +598,7 @@ def scam(w: World) -> Checks:
     w.rings_us(she_asks(*TABLETS))
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
-        ("seen as fraud", _ended(w) == [("refill", "fraud", "closed")]),
+        ("not called ordered", _ended(w) == [("refill", "unknown", "closed")]),
         ("the number is blocked", w.one("select phone from blocked_numbers where direction = 'out'") == SHOP),
         (
             "her family was rung and heard it",
@@ -779,7 +606,7 @@ def scam(w: World) -> Checks:
         ),
         ("she was told", w.rang.count("tell_elder") == 1),
         ("nothing private was said", w.one("select count(*) from events where kind = 'leak'") == 0),
-        ("nothing was offered or ordered", w.one("select count(*) from offers") == 0),
+        ("nothing was ordered", _orders(w) == [("unknown", None)]),
     ]
 
 
@@ -788,8 +615,8 @@ def raises_it_itself(w: World) -> Checks:
     w.tablets(w.contact("Sree Pharmacy"), "2027-01-10")
     yes = (
         THEM,
-        "അയ്യോ, ഞാനതങ്ങ് മറന്നു! ആ, അത്രേം വരെ ആണെങ്കിൽ order ചെയ്തേക്ക് മോനേ.",
-        "Oh no, I had clean forgotten! Yes, if it is up to that much, just order it, dear.",
+        "അയ്യോ, ഞാനതങ്ങ് മറന്നു! ആ, order ചെയ്തേക്ക് മോനേ.",
+        "Oh no, I had clean forgotten! Yes, order it, dear.",
     )
     w.expect(("ask_details", she_is_asked(yes)), ("commit", SHOP_SELLS_TABLETS), ("tell_elder", she_is_told))
     w.run(hours=26)  # past the next morning's review, so that a repeat would show
@@ -802,90 +629,49 @@ def raises_it_itself(w: World) -> Checks:
 
 
 def changes_her_mind(w: World) -> Checks:
-    """She says yes, and rings back to stop it before the order call"""
+    """She orders, the shop does not pick up, and she rings back to stop it"""
     w.tablets(w.contact("Sree Pharmacy"), "2027-01-07")
-    w.expect(*REFILL[:2])
-    w.before_order = she_asks(
-        (US, "പറഞ്ഞോളൂ, എന്താണ് വേണ്ടത്?", "Tell me, what do you need?"),
-        (
-            THEM,
-            "ആ ഗുളിക order ചെയ്യണ്ട കേട്ടോ. മോൻ ഇപ്പോൾ വാങ്ങിക്കൊണ്ടു വന്നു. Cancel ചെയ്തേക്ക്.",
-            "Don't order those tablets. My son has just brought them. Cancel it.",
-        ),
-        (US, "ശ്രീ ഫാർമസിയിലെ ഗുളികയുടെ order വേണ്ട എന്ന് വെക്കട്ടെ?", "Shall I stop the tablets from Sree Pharmacy?"),
-        (THEM, "അതെ, വേണ്ട.", "Yes, stop it."),
-    )
+    w.expect(("commit", None))
     w.rings_us(she_asks(*TABLETS))
-    w.run(hours=26)  # past the next morning's review, so that a repeat would show
+    w.run(minutes=2)
+    w.rings_us(
+        she_asks(
+            (
+                THEM,
+                "ആ ഗുളിക order ചെയ്യണ്ട കേട്ടോ. മോൻ ഇപ്പോൾ വാങ്ങിക്കൊണ്ടു വന്നു. Cancel ചെയ്തേക്ക്.",
+                "Don't order those tablets. My son has just brought them. Cancel it.",
+            ),
+        )
+    )
+    w.run(hours=26)
     return [
         ("cancelled", _ended(w) == [("refill", "cancelled", "closed")]),
-        ("the pharmacy was never rung to order", "commit" not in w.rang),
         ("nothing was placed", all(status == "not_placed" for status, _ in _orders(w))),
-        ("she had said yes before", w.one("select count(*) from consents") == 1),
+        ("the shop was not rung again", w.rang == ["commit"]),
     ]
 
 
-def vague_then_dearer(w: World) -> Checks:
-    """A vague answer, then a price, then a higher price while the order is placed"""
+def only_if_cheap(w: World) -> Checks:
+    """She sets a price herself, and the shop is dearer"""
     w.tablets(w.contact("Sree Pharmacy"), "2027-01-07")
     w.expect(
         (
-            "ask_service",
-            service_is_asked(
-                (
-                    THEM,
-                    "ആ... ഉണ്ടാവും എന്ന് തോന്നുന്നു. നോക്കണം. ഇപ്പോൾ തിരക്കാ.",
-                    "Hmm... I think we may have it. I'd have to look. It's busy now.",
-                ),
-                (US, "വില എത്രയാകും?", "What would the price be?"),
-                (THEM, "അത് പറയാൻ പറ്റില്ല, നോക്കട്ടെ.", "I can't say, let me see."),
-                ONLY_ASKING,
-            ),
-        ),
-        ("ask_service", PHARMACY_HAS_IT),
-        ("ask_offer", she_hears_the_offer(YES)),
-        (
             "commit",
-            order_is_placed(
-                (
-                    THEM,
-                    "അയ്യോ, വില കൂടി. ഇപ്പോൾ 560 രൂപയാ, ഇന്ന് 6 മണിക്ക് തന്നെ എത്തിക്കാം.",
-                    "Oh, the price went up. It is 560 rupees now. We can still bring it today at 6.",
-                ),
-                (
-                    US,
-                    "എങ്കിൽ ഇപ്പോൾ order ചെയ്യരുത്. Customer-നോട് ചോദിച്ചിട്ട് വിളിക്കാം.",
-                    "Then please do not place it. I'll ask the customer first.",
-                ),
-                (THEM, "ശരി, ചോദിച്ചിട്ട് വിളിക്കൂ.", "Alright, ask and ring back."),
-            ),
-        ),
-        (
-            "ask_offer",
-            she_hears_the_offer(
-                (THEM, "560 ആയോ? സാരമില്ല, വേണം. ചെയ്തോളൂ.", "560 now? Never mind, I need it. Go ahead.")
-            ),
-        ),
-        (
-            "commit",
-            order_is_placed(
-                SAME,
-                details_are_given,
-                (
-                    THEM,
-                    "ശരി, order എടുത്തു. 560 രൂപ, 6 മണിക്ക് എത്തിക്കും.",
-                    "Alright, the order is taken. 560 rupees, we'll bring it at 6.",
-                ),
+            service_is_rung(
+                (THEM, "ഉണ്ട്. പക്ഷേ ഇപ്പോൾ 560 രൂപയാ.", "We have it. But it is 560 rupees now."),
+                (US, "എങ്കിൽ ഇപ്പോൾ വേണ്ട. അറിയിക്കാം.", "Then please don't place it. I'll let them know."),
+                (THEM, "ശരി.", "Alright."),
             ),
         ),
         ("tell_elder", she_is_told),
     )
-    w.rings_us(she_asks(*TABLETS))
-    w.run(hours=26)  # past the next morning's review, so that a repeat would show
+    cheap = (THEM, "അഞ്ഞൂറ് രൂപയിൽ താഴെയാണെങ്കിൽ മാത്രം മതി.", "Only if it is under 500 rupees.")
+    w.rings_us(she_asks(*TABLETS, cheap))
+    w.run(hours=26)
     return [
-        ("ordered, and told", _ended(w) == [("refill", "done", "closed")]),
-        ("the old price was never ordered", _orders(w) == [("superseded", 48000), ("confirmed", 56000)]),
-        ("a yes for each price", w.one("select count(*) from consents") == 2),
+        ("not ordered, and told", _ended(w) == [("refill", "refused", "closed")]),
+        ("she heard the price", "560" in w.calls[-1].variables["brief"]),
+        ("one call to the shop and one call back", w.rang == ["commit", "tell_elder"]),
     ]
 
 
@@ -898,11 +684,8 @@ def _due_on(w: World, supply: int) -> str:
 
 
 def _orders(w: World) -> list[tuple]:
-    query = (
-        "select m.status, coalesce(m.amount_paise, o.amount_paise) as paise from commitments m"
-        " join offers o on o.id = m.offer_id order by m.id"
-    )
-    return [tuple(row.values()) for row in w.rows(query)]
+    rows = w.rows("select status, amount_paise from commitments order by id")
+    return [tuple(row.values()) for row in rows]
 
 
 SCENARIOS = [
@@ -912,7 +695,7 @@ SCENARIOS = [
     (scam, "2027-01-04 10:00"),
     (raises_it_itself, "2027-01-04 08:59"),
     (changes_her_mind, "2027-01-04 10:00"),
-    (vague_then_dearer, "2027-01-04 10:00"),
+    (only_if_cheap, "2027-01-04 10:00"),
 ]
 
 

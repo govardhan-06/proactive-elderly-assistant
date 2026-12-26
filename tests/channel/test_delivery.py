@@ -179,57 +179,9 @@ def test_a_commit_waits_until_her_last_call_is_processed(live_make, commit, fake
     assert len(fake_channel.sent) == 1
 
 
-def her_yes(make, when):
-    """Moves the yes, which can never be edited otherwise."""
-    make.tx.execute("alter table consents disable trigger consents_fixed")
-    make.tx.execute("update consents set created_at = %s", [when])
-    make.tx.execute("alter table consents enable trigger consents_fixed")
-
-
-def commitment(make):
-    return make.tx.execute("select status from commitments").fetchone()["status"]
-
-
-def test_an_old_yes_places_nothing(live_make, commit, fake_channel, morning):
-    her_yes(live_make, morning - timedelta(hours=12))
-    delivery.deliver(commit)
-    assert (get(live_make, commit)["state"], commitment(live_make)) == ("cancelled", "not_placed")
-    assert [(w["reason"], w["conversation_id"]) for w in wakeups(live_make)] == [
-        ("conversation_ended", commit)
-    ]
-    assert fake_channel.sent == []
-
-
-def test_an_old_yes_after_a_long_pause_places_nothing(live_make, commit, fake_channel, at, morning):
-    her_yes(live_make, morning)
-    live_make.tx.execute("update switches set is_on = true")
-    delivery.deliver(commit)
-    live_make.tx.execute("update switches set is_on = false")
-    at(morning + timedelta(days=2))
-    delivery.deliver(commit)
-    assert get(live_make, commit)["state"] == "cancelled" and fake_channel.sent == []
-
-
-def test_a_yes_under_12_hours_old_still_counts(live_make, commit, fake_channel, morning):
-    her_yes(live_make, morning - timedelta(hours=11, minutes=59))
-    delivery.deliver(commit)
-    assert len(fake_channel.sent) == 1
-
-
-def test_an_old_yes_does_not_hide_an_earlier_call_that_may_have_placed_it(
-    live_make, commit, fake_channel, morning
-):
-    row = get(live_make, commit)
-    live_make.commit_call(row["commitment_id"], state="lost", other_number=row["other_number"], **{"try": 2})
-    her_yes(live_make, morning - timedelta(days=1))
-    delivery.deliver(commit)
-    assert (get(live_make, commit)["state"], commitment(live_make)) == ("cancelled", "placing")
-
-
-def test_a_call_of_hers_that_nobody_can_read_never_lets_the_order_out(
+def test_an_order_waits_for_a_call_of_theirs_until_nobody_can_read_it(
     live_make, commit, fake_channel, monkeypatch, at, morning
 ):
-    her_yes(live_make, morning)
     monkeypatch.setattr(results, "handle_result", lambda *_: 1 / 0)
     payload = payloads.inbound("+919000000001", "x")
     inbox_id = take(live_make, "webhook", "inbound:x", None, payload)
@@ -240,13 +192,12 @@ def test_a_call_of_hers_that_nobody_can_read_never_lets_the_order_out(
         if minutes == 20:  # family knows early, and it is still being tried
             assert len(live_make.tx.execute("select 1 from events where level = 'amber'").fetchall()) == 1
             assert inbox(live_make)[0]["payload"] is not None
-            assert get(live_make, commit)["state"] == "queued"
-    assert fake_channel.sent == []
-    assert (get(live_make, commit)["state"], commitment(live_make)) == ("cancelled", "not_placed")
+            assert get(live_make, commit)["state"] == "queued" and fake_channel.sent == []
+    assert fake_channel.sent == []  # by now it is night
     [row] = inbox(live_make)
     assert row["processed_at"] and row["payload"] is None
     assert len(live_make.tx.execute("select 1 from events where level = 'amber'").fetchall()) == 1
-    read = live_make.tx.execute("select read_at from conversations where purpose = 'inbound'").fetchone()
+    read = live_make.tx.execute("select read_at from conversations order by id desc limit 1").fetchone()
     assert read["read_at"] is not None
 
 

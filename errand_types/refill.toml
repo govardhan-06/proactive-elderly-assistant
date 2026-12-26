@@ -1,12 +1,11 @@
 use_when = "A medicine or medical supply is running out, or the person asks to order one they already take."
 find_out = ["exact medicine and strength in stock", "total price", "delivery day and time"]
-share_before_yes = ["medicine", "strength", "quantity"]
-share_after_yes = ["person_name", "address"]
+share_always = ["medicine", "strength", "quantity"]
+share_to_place = ["person_name", "address"]
 commits = ["order"]
-exact_match = true
 guidance = [
   "Never suggest, change or explain a medicine or a dose.",
-  "A different brand, strength or medicine is a refusal, not an offer.",
+  "Another brand, strength or medicine is not what was asked for: place nothing.",
   "Payment is on delivery or by family. Never pay in advance.",
 ]
 
@@ -17,10 +16,12 @@ ask = "Which medicine is it? Please read the name on the strip."
 [[fields]]
 name = "strength"
 ask = "What strength is written on it?"
+required = false
 
 [[fields]]
 name = "quantity"
 ask = "How many tablets or strips do you need?"
+default = "one strip or pack"
 
 [[fields]]
 name = "needed_by"

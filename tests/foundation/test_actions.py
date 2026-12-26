@@ -31,7 +31,7 @@ def rows(tx):
 
 
 def test_a_request_gets_one_wakeup(tx, her, rows, now):
-    request = actions.submit_request(tx, her, "buy milk", channel="web", from_role="family", trust="family")
+    request = actions.submit_request(tx, her, "buy milk", channel="web", from_role="family")
     [wakeup] = rows("wakeups")
     assert (wakeup["reason"], wakeup["request_id"], wakeup["person_id"]) == ("request", request, her)
     assert (wakeup["status"], wakeup["due_at"]) == ("pending", now)
@@ -145,7 +145,7 @@ def errand(make, her):
             contact_id=contact,
             goal="buy tablets",
             details={"medicine": "m", "quantity": "10"},
-            has_personal=True,
+            wants="order",
             confirmed_at=clock.now(),
             schedules_used=2,
         )
@@ -194,27 +194,35 @@ def test_restart_opens_an_unconfirmed_copy(tx, make, her, errand, get, rows):
     new = actions.restart_errand(tx, her, errand.id, {"quantity": "20"}, change)
     old, copy = get("errands", errand.id), get("errands", new)
     assert (old["status"], old["outcome"]) == ("closed", "cancelled")
-    assert (copy["status"], copy["confirmed_at"], copy["confirmed_evidence"]) == ("open", None, None)
+    assert (copy["status"], copy["confirmed_at"], copy["asked_in"]) == ("open", None, None)
     assert copy["details"] == {"medicine": "m", "quantity": "20"}
     assert (copy["replaces_errand_id"], copy["item_id"], copy["schedules_used"]) == (errand.id, change, 0)
-    for same in ("person_id", "kind", "goal", "contact_id", "started_by", "has_personal"):
+    for same in ("person_id", "kind", "goal", "contact_id", "started_by", "wants"):
         assert copy[same] == old[same]
     assert get("items", errand.waiting)["after_errand_id"] == new
     assert get("conversations", errand.call)["state"] == "cancelled"
     assert rows("events") == []
 
 
-def test_restart_voids_the_old_yes(tx, make, her, errand):
+def test_a_change_they_ask_for_on_a_call_is_their_word_for_the_new_one(tx, make, her, errand, get):
+    call = make.conversation(her, "inbound", state="ended", result="connected")
+    about = {"channel": "phone", "from_role": "person", "text": "t", "conversation_id": call}
+    change = make.item(her, "change", request_id=make.row("requests", person_id=her, **about))
+    new = get("errands", actions.restart_errand(tx, her, errand.id, {"quantity": "20"}, change))
+    assert new["confirmed_at"] and new["asked_in"] == call
+
+
+def test_restart_stops_the_old_order(tx, make, her, errand):
     commitment = make.commitment(errand.id, errand.contact)
     new = actions.restart_errand(tx, her, errand.id, {}, None)
-    assert tx.execute("select 1 from consents where errand_id = %s", [new]).fetchone() is None
+    assert tx.execute("select 1 from commitments where errand_id = %s", [new]).fetchone() is None
     status = tx.execute("select status from commitments where id = %s", [commitment]).fetchone()["status"]
     assert status == "not_placed"
 
 
 def test_an_agent_errand_from_memory_can_be_restarted(tx, make, her, now):
     memory = make.row("memory", person_id=her, kind="supply", key="k", value="v", source="setup")
-    raised = make.errand(her, started_by="agent", memory_id=memory, memory_due_on=now.date(), yes_first=True)
+    raised = make.errand(her, started_by="agent", memory_id=memory, memory_due_on=now.date())
     assert actions.restart_errand(tx, her, raised, {"quantity": "5"}, None)
 
 
@@ -252,7 +260,6 @@ NOTHING_HAPPENED = {
     "no answer": ("placing", {"state": "ended", "result": "no_answer"}, "not_placed"),
     "refused by the provider": ("placing", {"state": "ended", "result": "failed"}, "not_placed"),
     "the shop refused": ("refused", {"state": "ended", "result": "connected"}, "refused"),
-    "the price changed": ("superseded", {"state": "ended", "result": "connected"}, "superseded"),
 }
 
 
@@ -301,7 +308,7 @@ OTHERS = {
         tx, her, "k", "t", conversation_id=x["call"]
     ),
     "request from their call": lambda tx, her, x: actions.submit_request(
-        tx, her, "t", channel="phone", from_role="person", trust="verified", conversation_id=x["call"]
+        tx, her, "t", channel="phone", from_role="person", conversation_id=x["call"]
     ),
     "memory from their call": lambda tx, her, x: actions.add_memory(
         tx,

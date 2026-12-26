@@ -19,19 +19,18 @@ def folder(tmp_path, monkeypatch):
 def test_the_four_errand_types_load():
     types = errand_types.load()
     assert set(types) == {"refill", "grocery", "appointment", "general"}
-    assert types["refill"].exact_match and not types["grocery"].exact_match
 
 
 @pytest.mark.parametrize(
     "old, new",
     [
         ('use_when = "', 'surprise = 1\nuse_when = "'),
-        ('share_before_yes = ["items"]', 'share_before_yes = ["items", "diagnosis"]'),
-        ('share_before_yes = ["items"]', 'share_before_yes = ["items", "address"]'),
-        ('share_after_yes = ["person_name", "address"]', 'share_after_yes = ["bank_account"]'),
+        ('share_always = ["items"]', 'share_always = ["items", "diagnosis"]'),
+        ('share_always = ["items"]', 'share_always = ["items", "address"]'),
+        ('share_to_place = ["person_name", "address"]', 'share_to_place = ["bank_account"]'),
         ('use_when = "', "use_when = "),
     ],
-    ids=["unknown key", "shares a missing field", "address before a yes", "after a yes too", "broken file"],
+    ids=["unknown key", "shares a missing field", "address in a question", "to place it too", "broken file"],
 )
 def test_a_bad_errand_type_stops_startup_and_is_named(folder, old, new):
     text = (folder / "grocery.toml").read_text()

@@ -1,10 +1,9 @@
-"""Turns a finished call into facts: what was offered, agreed, asked for, heard, and what went wrong.
+"""Turns a finished call into facts: what was asked for, placed, answered, heard, and what went wrong.
 
 It writes facts and one wake-up. What to do next is the agent's choice, never made here.
-Words that came from outside go into `evidence` or an offer, never into an event's text: the agent reads that.
+Words from outside go into `evidence` or an answer, never into an event's text: the agent reads that.
 """
 
-import math
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -16,14 +15,11 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
 from app import actions, clock, db, errand_types, guard, models, schedules, state
-from app.agent.wording import mentions, request_text
 from app.contracts import (
     ConversationResult,
-    ErrandDraft,
     ErrandType,
     Item,
     ModelUnavailable,
-    OfferSeen,
     Reading,
     ReadInput,
     Safety,
@@ -33,7 +29,6 @@ from app.db import FOREVER, Tx
 from app.numbers import BadNumber, normal_number
 
 EMERGENCY_PAUSE = timedelta(hours=2)
-LONGEST_INBOUND_PAUSE = timedelta(hours=24)  # anyone can fake her number and silence her reminders
 COMMIT_TRIES = 3
 REMINDER_TRIES = 3
 LONGEST_CALL = timedelta(minutes=10)  # an alert from this number within it is about the same call
@@ -137,11 +132,6 @@ def _read_input(tx: Tx, conv: dict, result: ConversationResult) -> ReadInput:
     person = tx.execute("select * from people where id = %s", [conv["person_id"]]).fetchone()
     errand = state.errand_view(tx, conv["errand_id"]) if conv["errand_id"] else None
     kind = errand_types.load().get(errand.kind) if errand else None
-    offer = tx.execute(
-        "select kind, what, amount_paise, when_text, is_limit from offers where id = coalesce(%s,"
-        " (select offer_id from commitments where id = %s))",
-        [conv["offer_id"], conv["commitment_id"]],
-    ).fetchone()
     contact = tx.execute("select name from contacts where id = %s", [conv["contact_id"]]).fetchone()
     about_her: dict[str, Any] = {}
     if person and _is_her(tx, conv):  # only a call with her may refer to these
@@ -177,9 +167,7 @@ def _read_input(tx: Tx, conv: dict, result: ConversationResult) -> ReadInput:
         output_variables=result.output_variables,
         errand=errand,
         errand_type=kind,
-        offer=offer and OfferSeen(**offer),
         contact_name=contact and contact["name"],
-        share_fields=state.shared_fields(person, errand.details, kind) if offer and kind else [],
         **about_her,
     )
 
@@ -244,10 +232,8 @@ def _connected(tx: Tx, conv: dict, person_id: int | None, turns: list[Turn], rea
         kind = errand_types.load().get(errand["kind"])
     # without a judge a service is not trusted either
     reading = read or Reading(safety=Safety(fraud="unsure" if purpose in SERVICE else "no"))
-    if purpose == "ask_service":
-        reading = _checked_reply(reading, kind)
-    sure = her and reading.identity_confirmed and not reading.handed_over
-    heard = reading.heard and (sure or purpose == "tell_family")
+    there = her and not reading.wrong_person
+    heard = reading.heard and (there or purpose == "tell_family")
     tx.execute(
         "update conversations set person_id = %s, reading = %s, read_at = %s, heard = %s, reaction = %s"
         " where id = %s",
@@ -256,7 +242,7 @@ def _connected(tx: Tx, conv: dict, person_id: int | None, turns: list[Turn], rea
             Jsonb(reading.model_dump(mode="json")),
             clock.now(),
             heard,
-            ((reading.reaction if sure else None) or "ignored") if conv["unprompted"] else None,
+            ((reading.reaction if there else None) or "ignored") if conv["unprompted"] else None,
             conv["id"],
         ],
     )
@@ -272,16 +258,13 @@ def _connected(tx: Tx, conv: dict, person_id: int | None, turns: list[Turn], rea
     if purpose == "ask_service":
         _service_said(tx, conv, reading)
     elif purpose == "commit":
-        _commit_said(tx, conv, reading, kind)
+        _commit_said(tx, conv, reading)
     elif her:
         _told(tx, conv, heard)
-        if sure or purpose == "inbound":
-            _she_asked(tx, conv, reading, sure)
-        if sure and purpose == "ask_elder" and reading.safety.fraud == "no":
-            if conv["offer_id"]:
-                _consent(tx, conv, reading, kind)
-            else:
-                _details(tx, conv, reading, kind)
+        if there:
+            _she_asked(tx, conv, reading)
+        if there and purpose == "ask_elder":
+            _details(tx, conv, reading, kind)
     elif purpose == "inbound":
         if read is not None and reading.safety.fraud == "no":
             _message_from_outside(tx, conv, person_id, reading)
@@ -465,33 +448,6 @@ def _not_checked(tx: Tx, conv: dict, her: bool) -> None:
 # ---- what a service said -----------------------------------------------------------
 
 
-def _usable(offer: OfferSeen | None, kind: ErrandType | None) -> bool:
-    """She could say yes to this: a kind of promise this errand may make, and an order has a price."""
-    return bool(
-        offer
-        and kind
-        and offer.kind in kind.commits
-        and (offer.exact_match or not kind.exact_match)
-        and (offer.kind != "order" or offer.amount_paise is not None)
-    )
-
-
-def _checked_reply(reading: Reading, kind: ErrandType | None) -> Reading:
-    """The agent goes by the stored result, so what cannot be offered to her is not stored as an offer."""
-    reply = reading.service
-    only_buys = kind is not None and kind.commits == ["order"]
-    if reply and reply.result == "answer" and only_buys:  # "I'd have to look" settles nothing: ask again
-        return reading.model_copy(update={"service": reply.model_copy(update={"result": "unclear"})})
-    if reply is None or reply.result != "offer" or _usable(reply.offer, kind):
-        return reading
-    changes: dict[str, Any] = {"result": "unclear"}
-    if reply.offer is None or kind is None or reply.offer.kind not in kind.commits:
-        changes["offer"] = None
-    elif kind.exact_match and not reply.offer.exact_match:
-        changes = {"result": "refused", "answer": reply.answer or f"They only have: {reply.offer.what}"}
-    return reading.model_copy(update={"service": reply.model_copy(update=changes)})
-
-
 def _service_said(tx: Tx, conv: dict, reading: Reading) -> None:
     if reading.safety.fraud != "no":
         return
@@ -499,9 +455,7 @@ def _service_said(tx: Tx, conv: dict, reading: Reading) -> None:
     reply = reading.service
     if reply is None or not _is_open(tx, conv["errand_id"]):
         return
-    if reply.result == "offer":
-        _add_offer(tx, conv, reply.offer)
-    elif reply.result in ("answer", "refused") and reply.answer:
+    if reply.result in ("answer", "refused") and reply.answer:
         tx.execute("update errands set answer = %s where id = %s", [reply.answer, conv["errand_id"]])
 
 
@@ -518,54 +472,27 @@ def _is_open(tx: Tx, errand_id: int) -> bool:
     )
 
 
-def _add_offer(tx: Tx, conv: dict, offer: OfferSeen) -> None:
-    tx.execute(
-        "insert into offers (person_id, errand_id, contact_id, conversation_id, kind, what, amount_paise,"
-        " when_text) values (%s, %s, %s, %s, %s, %s, %s, %s)",
-        [
-            conv["person_id"],
-            conv["errand_id"],
-            conv["contact_id"],
-            conv["id"],
-            offer.kind,
-            offer.what,
-            offer.amount_paise,
-            offer.when_text,
-        ],
-    )
-
-
-def _commit_said(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> None:
-    """Anything but a plain confirmed, refused or first new price is `unknown`: it may have been placed."""
+def _commit_said(tx: Tx, conv: dict, reading: Reading) -> None:
+    """Anything but a plain confirmed, or not placed, is `unknown`: it may have been placed."""
     reply = reading.commit
     said = reply.result if reply and reading.safety.fraud == "no" else "unclear"
-    status = said if said in ("confirmed", "refused") else "unknown"
-    agreed = tx.execute(
-        "select o.amount_paise, o.is_limit from commitments m join offers o on o.id = m.offer_id"
-        " where m.id = %s",
-        [conv["commitment_id"]],
-    ).fetchone()
-    if agreed["is_limit"] and ((reply and reply.amount_paise) or 0) > (agreed["amount_paise"] or math.inf):
-        said = status = "unknown"  # more than she agreed to
-    if reading.safety.fraud == "no":  # with her limit this can be our first call to them
+    status = {"confirmed": "confirmed", "refused": "refused", "changed": "refused"}.get(said, "unknown")
+    if reading.safety.fraud == "yes":  # whatever they said, nothing with them counts as ordered
+        status = "not_placed"
+    if reading.safety.fraud == "no":
         _contact_is_good(tx, conv)
-    if said == "changed" and _usable(reply.new_offer, kind) and _is_open(tx, conv["errand_id"]):
-        before = tx.execute(
-            "select 1 from commitments where errand_id = %s and status = 'superseded'", [conv["errand_id"]]
-        ).fetchone()
-        status = "unknown" if before else "superseded"
     if not _settle(tx, conv, status, reading):
         return
-    if status != "unknown":
-        _correct(tx, conv, status)
-    if status == "confirmed":
-        tx.execute(
-            "update commitments set amount_paise = %s, when_text = %s where id = %s",
-            [reply.amount_paise, reply.when_text, conv["commitment_id"]],
-        )
-    if status == "superseded":
-        _add_offer(tx, conv, reply.new_offer)
-    if status in ("confirmed", "refused") and reply.answer:
+    if status == "unknown":
+        return
+    _correct(tx, conv, status)
+    if reply is None:
+        return
+    tx.execute(
+        "update commitments set amount_paise = %s, when_text = %s where id = %s",
+        [reply.amount_paise, reply.when_text, conv["commitment_id"]],
+    )
+    if reply.answer:
         tx.execute("update errands set answer = %s where id = %s", [reply.answer, conv["errand_id"]])
 
 
@@ -612,7 +539,6 @@ def _correct(tx: Tx, conv: dict, status: str) -> None:
         "confirmed": "it did go through",
         "refused": "they refused, so nothing was ordered, booked or sent",
         "not_placed": "nobody answered, so nothing was ordered, booked or sent",
-        "superseded": "the terms had changed, so nothing was ordered, booked or sent",
     }[status]
     text = f"Now we know how our call to {_contact_name(tx, conv)} ended: {result}."
     if errand["busy"]:
@@ -648,60 +574,22 @@ def _told(tx: Tx, conv: dict, heard: bool) -> None:
         )
 
 
-def _she_asked(tx: Tx, conv: dict, reading: Reading, sure: bool) -> None:
+def _she_asked(tx: Tx, conv: dict, reading: Reading) -> None:
     if not reading.items:
         return
-    person_id, inbound = conv["person_id"], conv["purpose"] == "inbound"
-    honest = reading.safety.fraud == "no"
-    trusted = set()
-    if sure and honest:
-        trusted = {
-            row["id"]
-            for row in tx.execute(
-                "select id from contacts where person_id = %s"
-                " and (used_at is not null or source in ('setup', 'family'))",
-                [person_id],
-            )
-        }
-    items = [_only_real_confirmation(item, trusted) for item in reading.items]
     request_id = tx.execute(  # not actions.submit_request: this call already brings its one wake-up
-        "insert into requests (person_id, channel, from_role, trust, text, conversation_id)"
-        " values (%s, 'phone', 'person', %s, %s, %s) returning id",
-        [
-            person_id,
-            "unverified" if inbound or not honest else "verified",
-            "\n".join(item.text for item in items)[:2000],
-            conv["id"],
-        ],
+        "insert into requests (person_id, channel, from_role, text, conversation_id)"
+        " values (%s, 'phone', 'person', %s, %s) returning id",
+        [conv["person_id"], "\n".join(item.text for item in reading.items)[:2000], conv["id"]],
     ).fetchone()["id"]
-    ids = state.save_items(tx, request_id, items)
-    if not honest:  # kept for the family to see, with the alert; nobody acts on them
-        tx.execute("update items set status = 'dropped' where id = any(%s)", [ids])
-        return
-    for item_id, item in zip(ids, items, strict=True):
-        if item.type == "change" and item.change and _apply_change(tx, conv, item, sure):
+    for item_id, item in zip(state.save_items(tx, request_id, reading.items), reading.items, strict=True):
+        if item.type == "change" and item.change and _apply_change(tx, conv, item):
             tx.execute("update items set status = 'handled' where id = %s", [item_id])
 
 
-def _only_real_confirmation(item: Item, trusted: set[int]) -> Item:
-    """Her "yes, call them" counts only for a contact we know; a new number needs a call from us first."""
-
-    def check(draft: ErrandDraft | None) -> ErrandDraft | None:
-        if draft is None:
-            return None
-        confirmed = draft.confirmed and draft.contact_id in trusted and not draft.contact_phone
-        yes = draft.yes_up_to if confirmed else None
-        return draft.model_copy(update={"confirmed": confirmed, "yes_up_to": yes})
-
-    reminder = item.reminder and item.reminder.model_copy(update={"task": check(item.reminder.task)})
-    if reminder and reminder.task:  # its yes would be old by the time it is due
-        reminder.task.yes_up_to = None
-    return item.model_copy(update={"errand": check(item.errand), "reminder": reminder})
-
-
-def _apply_change(tx: Tx, conv: dict, item: Item, sure: bool) -> bool:
+def _apply_change(tx: Tx, conv: dict, item: Item) -> bool:
     """Stopping is always safe, so it does not wait for the agent. False: the agent deals with it."""
-    change, person_id, inbound = item.change, conv["person_id"], conv["purpose"] == "inbound"
+    change, person_id = item.change, conv["person_id"]
     if change.action == "cancel":
         errands = tx.execute(
             "select id from errands where person_id = %s and (id = %s or status = 'open') order by id",
@@ -710,30 +598,14 @@ def _apply_change(tx: Tx, conv: dict, item: Item, sure: bool) -> bool:
         ids = [row["id"] for row in errands]
         for errand_id in [change.errand_id] if change.errand_id in ids else ids:
             actions.cancel_errand(tx, person_id, errand_id)
-        text = "Something was cancelled"
     elif change.errand_id is not None:
         return False
     elif change.action == "pause":
-        until = _pause_end(tx, person_id, change.details.get("until"))
-        if inbound:
-            until = min(until, clock.now() + LONGEST_INBOUND_PAUSE)
-        actions.pause(tx, person_id, until)
-        text = "Our calls were paused"
-    elif change.action == "resume" and sure:
+        actions.pause(tx, person_id, _pause_end(tx, person_id, change.details.get("until")))
+    elif change.action == "resume":
         actions.resume(tx, person_id)
-        text = "Our calls were started again"
     else:
         return False
-    if inbound:
-        actions.record_event(
-            tx,
-            person_id,
-            "unconfirmed_change",
-            f"{text} by a call from {_name(tx, person_id)}'s number. We cannot be sure who it was.",
-            level="amber",
-            conversation_id=conv["id"],
-            evidence={"asked": item.text},
-        )
     return True
 
 
@@ -748,84 +620,23 @@ def _pause_end(tx: Tx, person_id: int, until: str | None) -> datetime:
     return moment
 
 
-def _consent(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> None:
-    """The caller has checked that it was her, not handed over, on a call we placed, without fraud."""
-    said = reading.consent
-    if not (
-        said
-        and said.answer == "yes"
-        and said.offer_stated_first
-        and said.sharing_stated
-        and said.not_withdrawn
-        and said.evidence
-        and kind
-    ):
-        return
-    if any(item.change and item.change.action in ("cancel", "update") for item in reading.items):
-        return  # "yes, but ..." is not a yes to this offer
-    offer = tx.execute(
-        "select o.id, o.errand_id, o.contact_id from offers o"
-        " join errands e on e.id = o.errand_id and e.contact_id = o.contact_id and e.status = 'open'"
-        " where o.id = %s and o.id = (select max(id) from offers where errand_id = o.errand_id)",
-        [conv["offer_id"]],
-    ).fetchone()
-    if offer is None:
-        return
-    person = tx.execute("select * from people where id = %s", [conv["person_id"]]).fetchone()
-    now = clock.now()
-    tx.execute(
-        "insert into consents (offer_id, errand_id, contact_id, conversation_id, shared_fields, evidence,"
-        " scores, created_at) values (%s, %s, %s, %s, %s, %s, %s, %s) on conflict (offer_id) do nothing",
-        [
-            offer["id"],
-            offer["errand_id"],
-            offer["contact_id"],
-            conv["id"],
-            state.shared_fields(person, state.errand_view(tx, offer["errand_id"]).details, kind),
-            Jsonb(said.evidence.model_dump()),
-            Jsonb(said.scores),
-            min(conv["ended_at"] or now, now),  # a yes read late is not younger for it
-        ],
-    )
-
-
 def _details(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> None:
     errand = tx.execute(
         "select * from errands where id = %s and status = 'open'", [conv["errand_id"]]
     ).fetchone()
     if errand is None or kind is None:
         return
-    fields = {field.name for field in kind.fields} | {"contact_name"}
+    fields = {field.name for field in kind.fields} | {"contact_name", "condition"}
     details = errand["details"] | {k: v for k, v in reading.details.items() if k in fields and v}
-    given = reading.contact_phone or None
-    contact_id = _new_contact(tx, errand, given, details) if given else errand["contact_id"]
-    unusable = given is not None and contact_id is None  # so she did not mean the contact it has now
-    contact_id = contact_id or errand["contact_id"]
-    confirmed = reading.details_confirmed and not unusable
-    changed = details != errand["details"] or contact_id != errand["contact_id"] or unusable
-    confirmed_at, evidence = errand["confirmed_at"], errand["confirmed_evidence"]
-    if confirmed:
-        confirmed_at, evidence = clock.now(), {"conversation_id": conv["id"], "lines": _lines(reading)}
-    elif changed:  # what she confirmed before was something else
-        confirmed_at = evidence = None
+    contact_id = errand["contact_id"]
+    if reading.contact_phone:  # none when the number cannot be used: then it is asked for again
+        contact_id = _new_contact(tx, errand, reading.contact_phone, details)
+    yes = reading.details_confirmed and errand["confirmed_at"] is None
     tx.execute(
-        "update errands set details = %s, contact_id = %s, confirmed_at = %s, confirmed_evidence = %s"
-        " where id = %s",
-        [Jsonb(details), contact_id, confirmed_at, Jsonb(evidence) if evidence else None, errand["id"]],
+        "update errands set details = %s, contact_id = %s, confirmed_at = coalesce(confirmed_at, %s),"
+        " asked_in = coalesce(asked_in, %s) where id = %s",
+        [Jsonb(details), contact_id, clock.now() if yes else None, conv["id"] if yes else None, errand["id"]],
     )
-    known = tx.execute(
-        "select 1 from contacts where id = %s and (used_at is not null or source in ('setup', 'family'))",
-        [contact_id],
-    ).fetchone()
-    if confirmed and known and reading.yes_up_to and not errand["yes_first"]:
-        actions.agree_up_to(tx, errand["id"], conv["id"], reading.yes_up_to)
-    if errand["yes_first"] and confirmed and contact_id:
-        words = "; ".join(details[name] for name in kind.share_before_yes if details.get(name))
-        tx.execute(  # her own words to pass on; she is asked for a yes to exactly these
-            "insert into offers (person_id, errand_id, contact_id, kind, what)"
-            " values (%s, %s, %s, 'message', %s)",
-            [conv["person_id"], errand["id"], contact_id, (words or errand["goal"])[:300]],
-        )
 
 
 def _new_contact(tx: Tx, errand: dict, phone: str, details: dict[str, str]) -> int | None:
@@ -879,28 +690,26 @@ def _she_thought_again(tx: Tx, conv: dict) -> bool:
     it is certain that nothing was placed, so do as she asked: her old yes must not be used for a retry."""
     person_id, errand_id = conv["person_id"], conv["errand_id"]
     errand = tx.execute(
-        "select e.kind, s.created_at as said_yes_at from errands e join commitments m on m.errand_id = e.id"
-        " join consents s on s.id = m.consent_id where m.id = %s and e.status = 'open' and e.outcome is null",
+        "select e.kind, m.created_at as placed_at from errands e join commitments m on m.errand_id = e.id"
+        " where m.id = %s and e.status = 'open' and e.outcome is null",
         [conv["commitment_id"]],
     ).fetchone()
     if errand is None:
         return False
     asked = tx.execute(
         "select i.id, i.data->'change' as change from items i join requests r on r.id = i.request_id"
-        " left join conversations c on c.id = r.conversation_id"
         " where i.person_id = %s and i.type = 'change' and r.understood_at >= %s"
-        " and coalesce(c.reading->'safety'->>'fraud', 'no') = 'no'"  # see _she_asked
         " and ((i.data->'change'->>'errand_id')::bigint = %s"
         "   or (i.data->'change'->>'errand_id' is null and i.data->'change'->>'action' = 'cancel'))"
         " order by i.id",
-        [person_id, errand["said_yes_at"], errand_id],
+        [person_id, errand["placed_at"], errand_id],
     ).fetchall()
     updates = [row for row in asked if row["change"]["action"] == "update"]
     cancelled = any(row["change"]["action"] == "cancel" for row in asked) or (
         not updates
         and tx.execute(  # or somebody pressed cancel on the page
             "select 1 from events where errand_id = %s and kind = 'cancel_after_commit' and created_at >= %s",
-            [errand_id, errand["said_yes_at"]],
+            [errand_id, errand["placed_at"]],
         ).fetchone()
     )
     if cancelled:
@@ -924,13 +733,7 @@ def _start_again(tx: Tx, person_id: int, errand_id: int, kind_name: str, updates
     kind = errand_types.load().get(kind_name)
     fields = {field.name for field in kind.fields} if kind else set()
     details = {k: v for row in updates for k, v in row["change"]["details"].items() if k in fields and v}
-    new_id = actions.restart_errand(tx, person_id, errand_id, details, updates[-1]["id"])
-    if (
-        kind
-        and "message" in kind.commits
-        and mentions(request_text(kind, details), state.private_values(tx, person_id))
-    ):  # as the agent does for any change: personal words need her yes before anyone hears them
-        tx.execute("update errands set has_personal = true, yes_first = true where id = %s", [new_id])
+    actions.restart_errand(tx, person_id, errand_id, details, updates[-1]["id"])
 
 
 # ---- did our own side say something private? ---------------------------------------
@@ -978,7 +781,7 @@ def _private(tx: Tx, conv: dict) -> dict[str, set[str]]:
         others += [errand["goal"], *(errand["details"].get(field.name) for field in fields if field.required)]
     rules = re.split(r"[\n.!?]+", conv["variables"].get("rules") or "")
     return {
-        "name": _names(person["name"]),
+        "name": _names(person["name"]) | _names(person["called"]),
         "address": _parts([person["address"]]) - _parts([person["area"]]),
         "phone number": {person["phone"]},
         "family's name": _names(person["family_name"]),
