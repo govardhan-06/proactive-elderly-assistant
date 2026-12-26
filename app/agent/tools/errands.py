@@ -1,5 +1,6 @@
 """Starting, changing, looking up and giving up errands."""
 
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -135,6 +136,9 @@ def open_errand(
     else:
         memory = memory or _same_supply(state, fields, given)
     usual = {k: str(v) for k, v in (memory["data"] if memory else {}).items() if k in fields and v}
+    if given:  # "Mednol 10 mg" is not her usual 5 mg: then she is asked
+        stored = _words(" ".join(usual.values()))
+        usual = usual if _words(given.get(fields[0])) <= stored else {}
     details = usual | given
     contact_id = _known_contact(state, draft)
     if contact_id is None and draft.contact_phone:
@@ -148,18 +152,18 @@ def open_errand(
         details["earlier_result"] = _result(errand_view(tx, after))
     contact = tx.execute("select used_at, source from contacts where id = %s", [contact_id]).fetchone()
     trusted = contact and (contact["used_at"] or contact["source"] in ("setup", "family"))
-    personal = draft.has_personal or (
-        errand_type is not None and mentions(request_text(errand_type, details), state.private)
-    )
     message = bool(errand_type) and "message" in errand_type.commits
-    # her yes to "shall I call X and ask Y" counts only for exactly that X and Y
+    # only a free message can carry something private; other kinds say their fixed fields and nothing else.
+    # Her yes to "shall I call X and ask Y" is a yes to saying Y, private or not
+    personal = message and (draft.has_personal or mentions(request_text(errand_type, details), state.private))
     confirmed = (
         draft.confirmed
         and started_by == "person"
         and she_named_it
         and trusted
-        and not (personal or draft.message or after)
+        and not (draft.message or after)
     )
+    personal = personal and not confirmed
     evidence = item_id and state.item(item_id).evidence
     columns = {
         "person_id": state.person_id,
@@ -172,7 +176,7 @@ def open_errand(
         "item_id": item_id,
         "reminder_id": reminder_id,
         "after_errand_id": after,
-        "has_personal": message and personal,
+        "has_personal": personal,
         "yes_first": message and (personal or draft.message),
         "started_by": started_by,
         "confirmed_at": clock.now() if confirmed else None,
@@ -192,9 +196,27 @@ def open_errand(
 def _same_supply(state: State, fields: list[str], given: dict[str, str]) -> dict[str, Any] | None:
     """So that the agent does not raise by itself what she has just asked for. A type's first field names
     the thing itself."""
-    wanted = given.get(fields[0], "").casefold() if fields else ""
-    supplies = [m for m in state.memory if m["kind"] == "supply" and not m["in_progress"]]
-    return next((m for m in supplies if wanted and str(m["data"].get(fields[0])).casefold() == wanted), None)
+    wanted = _things(given.get(fields[0])) if fields else set()
+    for memory in state.memory:
+        names = [memory["data"].get(fields[0]), memory["key"], memory["value"]] if fields else []
+        if (
+            memory["kind"] == "supply"
+            and not memory["in_progress"]
+            and any(wanted & _things(n) for n in names)
+        ):
+            return memory
+    return None
+
+
+def _things(text: str | None) -> set[str]:
+    """ "bread and 2 litres of milk" is {"bread", "milk"}: the names, without how much. "Telma H" is one."""
+    parts = re.split(r"[,;\n]|\band\b", (text or "").casefold())
+    names = (re.sub(r"\b\d[\d.]*\s*[^\W\d]*|\bof\b", " ", part) for part in parts)
+    return {" ".join(re.findall(r"\w+", name)) for name in names} - {""}
+
+
+def _words(text: str | None) -> set[str]:
+    return set(re.findall(r"\d+|[^\W\d]+", (text or "").casefold()))
 
 
 def _add_contact(tx: Tx, state: State, draft: ErrandDraft, started_by: str) -> int | None:

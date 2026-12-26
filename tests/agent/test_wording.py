@@ -80,8 +80,17 @@ def test_an_offer_is_read_to_her_with_the_price_and_what_will_be_shared(full):
     assert "Rs 480" in variables["brief"] and "12 Rose Street" in variables["brief"]
 
 
+def test_a_number_her_family_gave_us_is_not_called_new(full):
+    errand = full.errand(
+        confirmed=False, contact_id=full.contact(name="Fixer", source="family", used_at=None)
+    )
+    assert "is new" not in said(full, full.call("ask_elder", errand))["brief"]
+
+
 def test_a_new_number_is_called_new(full):
-    errand = full.errand(confirmed=False, contact_id=full.contact(name="Fixer", used_at=None))
+    errand = full.errand(
+        confirmed=False, contact_id=full.contact(name="Fixer", source="person", used_at=None)
+    )
     assert "The number for Fixer is new" in said(full, full.call("ask_elder", errand))["brief"]
 
 

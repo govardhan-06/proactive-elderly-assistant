@@ -31,10 +31,8 @@ def acceptable(errand: ErrandFacts) -> bool:
 
 
 def work_out(errand: ErrandFacts, giving_up: bool = False) -> str | None:
-    """None while it can still go on. giving_up: name what one failed try already shows."""
-    unanswered = 1 if giving_up else MAX_UNANSWERED
-    unclear = 1 if giving_up else MAX_UNCLEAR
-    later = 1 if giving_up else MAX_LATER
+    """None while it can still go on. giving_up: two missed calls are enough."""
+    unanswered = MAX_UNANSWERED - 1 if giving_up else MAX_UNANSWERED
     if errand.kind not in errand_types.load():
         return "needs_family"
     if errand.commitment == "confirmed":
@@ -63,19 +61,19 @@ def work_out(errand: ErrandFacts, giving_up: bool = False) -> str | None:
         return "needs_family"
     if errand.needs_details:
         tries = errand.asked_details
-        if tries.unanswered >= unanswered or tries.unclear >= unclear:
+        if tries.unanswered >= unanswered or tries.unclear >= MAX_UNCLEAR:
             return "needs_family" if errand.contact_id is None else "not_approved"
         return None
     if errand.offer_id:
         tries = errand.asked_offer
-        given_up = tries.unanswered >= unanswered or tries.unclear >= unclear
+        given_up = tries.unanswered >= unanswered or tries.unclear >= MAX_UNCLEAR
         return "not_approved" if given_up and not errand.consent else None
     if errand.service_said == "answer" and not errand.yes_first:
         return "answered"
     tries = errand.asked_service
-    if tries.unclear >= unclear:
+    if tries.unclear >= MAX_UNCLEAR:
         return "needs_family" if tries.no_price else "unclear"
-    return "unreachable" if tries.unanswered >= unanswered or tries.later >= later else None
+    return "unreachable" if tries.unanswered >= unanswered or tries.later >= MAX_LATER else None
 
 
 def save(tx: Tx, person_id: int, errand: ErrandFacts, outcome: str) -> None:
