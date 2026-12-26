@@ -3,7 +3,7 @@
   "app_id": "elder-assis-7e9b97ea-847b",
   "instructions_file": "elder-assistant.md",
   "greeting": {
-    "Malayalam": "നമസ്കാരം. ഞാൻ ഒരു എഐ സഹായിയാണ്, മനുഷ്യനല്ല. ആരാണ് സംസാരിക്കുന്നത്?",
+    "Malayalam": "ഹലോ, നമസ്കാരം! ഞാൻ ഒരു AI അസിസ്റ്റന്റാ ട്ടോ. ആരാ സംസാരിക്കുന്നേ?",
     "English": "Hello. I am an AI assistant, not a person. Who is speaking, please?",
     "Hindi": "नमस्ते। मैं एक एआई सहायक हूँ, इंसान नहीं। कौन बोल रहे हैं?",
     "Tamil": "வணக்கம். நான் ஒரு ஏஐ உதவியாளர், மனிதர் அல்ல. யார் பேசுகிறீர்கள்?",
@@ -137,7 +137,7 @@
     "switch_language_during_call": true,
     "voice": "Nimisha - Calm Companion",
     "voice_model": "Bulbul V4",
-    "speaking_speed": 0.95,
+    "speaking_speed": 1.0,
     "temperature": 0.2,
     "callers_can_interrupt": true,
     "background_sound": "No sound",
