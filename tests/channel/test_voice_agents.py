@@ -26,7 +26,7 @@ def test_an_agent_is_complete(name, unused):
     text = (FOLDER / agent["instructions_file"]).read_text()
     inputs = {v["name"] for v in agent["input_variables"]}
     assert set(VOICE_VARIABLES) <= inputs
-    assert set(re.findall(r"{{(\w+)}}", text)) == inputs - unused | {"language_name"}
+    assert set(re.findall(r"{{(\w+)}}", text)) == inputs - unused
     for words in (agent["greeting"], agent["settings"]["nudge_quiet_callers"]["messages"]):
         assert set(words) == LANGUAGES and all(words.values())
     assert set(agent["settings"]["languages_allowed"]) == LANGUAGES
