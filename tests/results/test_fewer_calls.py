@@ -41,6 +41,7 @@ class Story:
             details=details,
             contact_id=contact or self.desk.shop,
             confirmed=True,
+            has_personal=True,  # what 105B says of nearly every medicine
             yes_up_to=yes,
         )
         item = Item(type="errand", text="She wants more tablets", errand=draft)
@@ -100,6 +101,17 @@ def test_a_normal_refill_is_one_call_to_the_shop_and_one_to_her(story):
     memory = story.desk.one("select data, due_on from memory where id = %s", story.supply)
     assert memory["data"]["last_price_rs"] == "490"
     assert (memory["due_on"] - clock.now().date()).days == 20 + 30
+
+
+def test_what_she_just_ordered_is_not_raised_again(story):
+    story.tx.execute("update memory set due_on = %s", [clock.now().date() + timedelta(days=3)])
+    story.she_rings(details=DETAILS | {"medicine": "Amlodipine 5 mg"})  # 105B often puts the strength in
+    story.answer("commit", commit=CommitReply(result="confirmed", amount_paise=48000))
+    story.answer("tell_elder", heard=True)
+    story.desk.make.row(
+        "wakeups", person_id=story.desk.her, reason="daily_review", dedupe_key="d", due_at=clock.now()
+    )
+    assert story.next_call() is None
 
 
 def test_over_the_limit_nothing_is_placed_and_she_is_asked(story):

@@ -72,20 +72,27 @@ def _schedule(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
     tx.execute("update errands set schedules_used = schedules_used + 1 where id = %s", [id_])
 
 
+def _cancel_rule(state: State) -> Rule:
+    if any(step.startswith("schedule ") and step.endswith(": done") for step in state.steps):
+        return Rule()  # or it plans and cancels in turn until its steps run out
+    return Rule([Choice({"wakeup": wakeup["id"]}) for wakeup in state.schedules])
+
+
 def _cancel_schedule(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
     tx.execute("update wakeups set status = 'cancelled' where id = %s", [arguments["wakeup"]])
 
 
 # ---- notify_family ----------------------------------------------------------------------
 def _notify_rule(state: State) -> Rule:
+    retrying = {wait.thing for tool in calls.TOOLS[:3] for wait in tool.rule(state).waits}
     things = [f"errand:{e.id}" for e in state.errands if not e.outcome and not e.pending]
     things += [f"item:{item_id}" for item_id, _ in state.items if item_id not in state.waiting_items]
     return Rule(
         [
             Choice({"what": thing, "reason": reason})
             for thing in things
+            if thing not in state.notified and thing not in retrying
             for reason in REASONS
-            if f"{thing} {reason}" not in state.notified
         ]
     )
 
@@ -119,7 +126,7 @@ TOOLS = [
         name="cancel_schedule",
         description="Cancel a wake-up you scheduled. To move one, cancel it and schedule again.",
         risk="free",
-        rule=lambda state: Rule([Choice({"wakeup": wakeup["id"]}) for wakeup in state.schedules]),
+        rule=_cancel_rule,
         run=_cancel_schedule,
         progress=False,
     ),

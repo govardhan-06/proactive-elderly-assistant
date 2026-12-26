@@ -170,11 +170,11 @@ def test_tell_family_three_times_at_most(world):
     assert world.refusal("tell_family", item=item)
 
 
-def test_notify_family_once_per_reason(world):
+def test_notify_family_once_about_one_thing(world):
     what = {"what": f"errand:{world.errand()}", "reason": "needs_help"}
     assert registry.attempt(world.tx, world.wake, "notify_family", what).allowed
     assert world.refusal("notify_family", **what)
-    assert world.refusal("notify_family", **what | {"reason": "cannot_reach"}) is None
+    assert world.refusal("notify_family", **what | {"reason": "cannot_reach"})
     assert world.refusal("notify_family", **what | {"reason": "please send money"})
 
 
@@ -214,6 +214,8 @@ def test_cancel_only_its_own_pending_schedule(world):
 def test_close_errand_only_when_the_facts_name_an_outcome(world):
     errand = world.errand()
     assert world.refusal("close_errand", errand=errand)
+    world.missed("ask_service", errand)
+    assert world.refusal("close_errand", errand=errand)  # one missed call is no reason to give up
     world.missed("ask_service", errand)
     assert registry.attempt(world.tx, world.wake, "close_errand", {"errand": errand}).allowed
     assert world.one("select outcome from errands where id = %s", errand) == "unreachable"
@@ -274,7 +276,7 @@ def test_a_draft_for_an_unknown_contact_id_is_not_trusted(world):
         ({}, True, True),
         ({}, False, False),  # the family asked: she is still asked herself
         ({"message": True, "kind": "general", "details": {"request": "hello"}}, True, False),
-        ({"kind": "general", "details": {"request": "visit Testa"}}, True, False),
+        ({"kind": "general", "details": {"request": "mend the fan"}, "has_personal": True}, True, True),
     ],
 )
 def test_a_yes_in_the_request_counts_only_for_her_and_a_plain_question(world, draft, phone, confirmed):
@@ -305,7 +307,53 @@ def test_a_change_goes_before_any_call_about_the_same_errand(world):
 
 def test_close_errand_not_when_a_retry_is_already_planned(world):
     errand = world.errand(confirmed=False)
-    world.missed("ask_elder", errand)
+    world.missed("ask_elder", errand, times=2)
     assert world.refusal("close_errand", errand=errand) is None
     world.new_wake("scheduled", errand_id=errand)
     assert world.refusal("close_errand", errand=errand)
+
+
+def test_after_one_missed_call_the_agent_only_waits_or_plans(world):
+    world.missed("ask_elder", world.errand(confirmed=False), minutes_ago=1)
+    assert set(world.offers()) == {"schedule", "do_nothing"}
+
+
+def test_a_schedule_is_not_cancelled_in_the_wake_that_made_it(world):
+    earlier = world.new_wake("scheduled", errand_id=world.errand())
+    assert world.refusal("cancel_schedule", wakeup=earlier) is None
+    decided = {"wakeup_id": world.wake, "person_id": world.her, "step": 1, "input_summary": {}}
+    decided |= {"offered": {}, "tool": "schedule", "arguments": {}, "allowed": True}
+    world.make.row("decisions", **decided)
+    assert world.refusal("cancel_schedule", wakeup=earlier)
+
+
+@pytest.mark.parametrize(
+    "kind, said, stored, same",
+    [
+        ("refill", "Mednol 5 mg", "Mednol", True),
+        ("refill", "mednol 5mg", "Mednol", True),
+        ("refill", "Mednol", "Mednol 5 mg", True),
+        ("refill", "Mednol H", "Mednol", False),
+        ("refill", "Mednol", "Mednol-H", False),
+        ("grocery", "2 litres of milk", "milk", True),
+        ("grocery", "bread, 1 litre milk and eggs", "milk", True),
+        ("grocery", "coconut milk", "milk", False),
+        ("general", "gas cylinder", "Gas cylinder", True),
+    ],
+)
+def test_what_she_asks_for_is_linked_to_the_supply_it_is_about(world, kind, said, stored, same):
+    field = {"refill": "medicine", "grocery": "items", "general": "request"}[kind]
+    supply = world.supply(key=stored, value=stored, data={} if kind == "general" else {field: stored})
+    item = world.errand_item(kind=kind, details={field: said})
+    registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": kind})
+    assert world.state().errands[0].memory_id == (supply if same else None)
+
+
+def test_usual_details_are_filled_in_only_when_nothing_she_said_differs(world):
+    world.supply()
+    for said, strength in (("Mednol 5 mg", "5 mg"), ("Mednol 10 mg", None)):
+        item = world.errand_item(kind="refill", details={"medicine": said})
+        registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": "refill"})
+        errand = world.state().errands[-1]
+        assert errand.memory_id and errand.details.get("strength") == strength
+        world.tx.execute("update errands set status = 'closed', outcome = 'cancelled', closed_at = now()")
