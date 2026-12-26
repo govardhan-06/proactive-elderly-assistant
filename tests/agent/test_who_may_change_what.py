@@ -4,8 +4,8 @@ from datetime import timedelta
 
 import pytest
 
-from app import clock, fakes
-from app.agent import registry, tidy
+from app import clock, fakes, tasks
+from app.agent import loop, registry, tidy
 from app.contracts import Answer, Change, Found
 from app.db import FOREVER
 from tests.agent.phone import USAGE
@@ -167,3 +167,12 @@ def test_a_search_for_a_question_leaves_out_her_medicine(world, monkeypatch):
     item = world.item(text="When does the shop that sells Mednol open?")
     registry.TOOLS["find"].prepare(world.state(), {"what": f"item:{item}"})
     assert "Mednol" not in finder.searches[0][0] and "shop" in finder.searches[0][0]
+
+
+# ---- no waiting for the scan
+def test_calls_a_wake_queued_are_placed_at_once(monkeypatch):
+    placed = []
+    monkeypatch.setattr(loop, "run_wakeup", lambda wakeup_id: [4, 5])
+    monkeypatch.setattr(tasks.deliver, "delay", placed.append)
+    tasks.run_wakeup.apply(args=[7], throw=True)
+    assert placed == [4, 5]
