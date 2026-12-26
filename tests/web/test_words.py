@@ -426,3 +426,22 @@ def test_a_pause_without_end_never_breaks_the_page(her):
     her.errand()
     her.tx.execute("update people set paused_until = %s where id = %s", [FOREVER, her.her])
     assert views.now_page(views.Viewer(her.tx, her.her))["paused"] == "until you resume"
+
+
+def test_work_put_off_without_end_never_breaks_a_page(her):
+    errand = her.errand()
+    for reason in ("deferred", "scheduled"):
+        her.make.row(
+            "wakeups",
+            person_id=her.her,
+            errand_id=errand,
+            reason=reason,
+            dedupe_key=reason,
+            due_at=FOREVER,
+        )
+    her.tx.execute("update switches set is_on = true")
+    v = views.Viewer(her.tx, her.her)
+    assert views.now_page(v)["errands"][0]["status"].line == "Paused"
+    assert views.plans_page(v)["schedules"][0]["at"] == "When calls start again"
+    her.tx.execute("update switches set is_on = false")
+    assert line(her, errand) == "Calling Corner Shop next"
