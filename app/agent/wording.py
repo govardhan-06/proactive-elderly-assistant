@@ -109,6 +109,12 @@ def without(text: str, values: list[str]) -> str:
     return " ".join(text.split())
 
 
+def phone_numbers(text: str) -> list[str]:
+    """Every run of seven digits or more, however it is spaced. A date like 2027-01-31 is not one."""
+    text = re.sub(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", "date", text)
+    return re.findall(r"\+?\d(?:[\s().-]*\d){6,}", text)
+
+
 def request_text(kind: ErrandType, details: dict[str, str]) -> str:
     """The only details a service may hear before she says yes."""
     return _fields(kind.share_before_yes, details)
@@ -244,8 +250,13 @@ def _to_family(tx: Tx, call: dict, person: dict) -> str:
         " where i.id = %s",
         [call["item_id"]],
     ).fetchone()
-    message = f"A message from {person['name']}: {item['text']}"
-    if item["trust"] == "unverified":
+    return family_message(person["name"], item["text"], item["trust"])
+
+
+def family_message(name: str, text: str, trust: str) -> str:
+    """The same words on the phone and on the page."""
+    message = f"A message from {name}: {text}"
+    if trust == "unverified":
         message += " This came from a call using her number. Please ring her before acting on it."
     return message
 
@@ -271,7 +282,7 @@ def known_facts(tx: Tx, person_id: int) -> str:
     secrets = [v for v in [*family, *address_parts(p), p["phone"], p["family_phone"]] if v]
     text = ""
     for line in map(_without_prices, lines):
-        if mentions(line, secrets) or _has_phone_number(line):
+        if mentions(line, secrets) or phone_numbers(line):
             continue
         if len(text) + len(line) > KNOWN_FACTS_LENGTH:
             break
@@ -333,10 +344,6 @@ def _memory_lines(tx: Tx, person: dict, now: datetime) -> list[str]:
             continue
         lines.append(line + (f" (runs out about {m['due_on']:%d %b %Y})" if m["due_on"] else ""))
     return lines
-
-
-def _has_phone_number(line: str) -> bool:
-    return re.search(r"\d(?:[\s().-]*\d){6}", line) is not None
 
 
 def _without_prices(line: str) -> str:

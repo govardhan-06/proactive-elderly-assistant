@@ -38,7 +38,7 @@ class World:
         return row and next(iter(row.values()))
 
     # ---- things on her list
-    def item(self, type="question", phone=False, text="something", **parts):
+    def item(self, type="question", phone=False, text="something", trust="unverified", **parts):
         columns = {k: parts.pop(k) for k in ("after_errand_id", "after_item_id", "request_id") if k in parts}
         item = Item(type=type, text=text, **parts)
         if phone:
@@ -48,7 +48,7 @@ class World:
                 person_id=self.her,
                 channel="phone",
                 from_role="person",
-                trust="unverified",
+                trust=trust,
                 text="t",
                 conversation_id=call,
             )

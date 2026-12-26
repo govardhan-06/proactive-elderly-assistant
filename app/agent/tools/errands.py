@@ -269,14 +269,16 @@ def _find_rule(state: State) -> Rule:
 
 
 def _search(state: State, arguments: dict[str, Any]) -> list[Found]:
-    """The search hears the kind of service and her area, never who she is or what is stored about her."""
+    """The search hears the kind of service and her area, never who she is, what is stored about her or
+    what an errand is for."""
+    medicines = {word for m in state.memory if m["kind"] == "supply" for word in m["value"].split()}
+    secret = state.private + [m["value"] for m in state.memory] + [w for w in medicines if len(w) > 3]
     id_ = number_of(arguments["what"])
     if arguments["what"].startswith("errand"):
         errand = state.errand(id_)
-        wanted = errand.contact_name or errand.goal
+        query = without(errand.contact_name or "", secret) or errand.kind.replace("_", " ")
     else:
-        wanted = state.item(id_).text
-    query = without(wanted, state.private + [memory["value"] for memory in state.memory])
+        query = without(state.item(id_).text, secret)
     try:
         return fakes.get_finder().find(query, state.area)
     except FinderUnavailable:

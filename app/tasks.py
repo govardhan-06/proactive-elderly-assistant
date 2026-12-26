@@ -45,7 +45,8 @@ def poll_inbound() -> None:
 
 @celery.task
 def run_wakeup(wakeup_id: int) -> None:
-    loop.run_wakeup(wakeup_id)
+    for conversation_id in loop.run_wakeup(wakeup_id) or []:  # sooner than the next scan would
+        deliver.delay(conversation_id)
 
 
 @celery.task
