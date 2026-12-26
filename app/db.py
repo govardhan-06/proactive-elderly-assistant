@@ -14,7 +14,8 @@ from app.config import settings
 
 Tx = psycopg.Connection[dict]
 
-# Postgres 'infinity' (people.paused_until, "until resumed"). Python has no such time and would fail to read it.
+# Postgres 'infinity' (people.paused_until, "until resumed"), which psycopg refuses to read by default.
+# It cannot be converted to another timezone: compare it with FOREVER first.
 FOREVER = datetime.max.replace(tzinfo=UTC)
 
 

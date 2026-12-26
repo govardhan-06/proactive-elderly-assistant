@@ -4,7 +4,8 @@ tx         an open transaction on an empty database, rolled back afterwards
 make       builds rows in `tx` with made-up data: make.person(), make.errand(...), make.commitment(...)
 live_make  the same on a committing connection, for code that opens its own `db.transaction()`
 at         at("2027-01-10 21:04") fixes the clock (India time unless a timezone is given)
-channel, models, finder   the fakes, returned by get_channel(), get_models() and get_finder()
+fake_channel, fake_models, fake_finder
+           what channels.get_channel(), models.get_models() and fakes.get_finder() then return
 
 Change a setting with `monkeypatch.setattr(settings, "dial_mode", "test_phones")`.
 """
@@ -30,7 +31,7 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app import clock, db
+from app import channels, clock, db, fakes, models
 from app.config import settings
 
 ROOT = Path(__file__).parent.parent
@@ -109,8 +110,9 @@ class Make:
             "items", **{"request_id": request, "person_id": person_id, "type": type, "data": {}} | columns
         )
 
-    def conversation(self, person_id: int | None, purpose: str = "ask_service", **columns) -> int:
-        """Queued by default. An ended one needs state="ended" and a result."""
+    def conversation(self, person_id: int | None, purpose: str = "tell_elder", **columns) -> int:
+        """Queued by default. An ended one needs state="ended" and a result; ask_service and commit need
+        errand_id and contact_id, ask_elder needs errand_id."""
         defaults = {"other_number": self.phone(), "state": "queued"}
         return self.row("conversations", person_id=person_id, purpose=purpose, **defaults | columns)
 
@@ -129,8 +131,8 @@ class Make:
 
     def commit_call(self, commitment_id: int, **columns) -> int:
         row = self.tx.execute(
-            "select e.person_id, c.errand_id, c.contact_id from commitments c join errands e on e.id = c.errand_id"
-            " where c.id = %s",
+            "select e.person_id, c.errand_id, c.contact_id from commitments c"
+            " join errands e on e.id = c.errand_id where c.id = %s",
             [commitment_id],
         ).fetchone()
         return self.conversation(purpose="commit", commitment_id=commitment_id, **row | columns)
@@ -164,3 +166,24 @@ def at(monkeypatch):
         return moment
 
     return fix
+
+
+@pytest.fixture
+def fake_channel(monkeypatch):
+    fake = fakes.FakeChannel()
+    monkeypatch.setattr(channels, "get_channel", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def fake_models(monkeypatch):
+    fake = fakes.FakeModels()
+    monkeypatch.setattr(models, "get_models", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def fake_finder(monkeypatch):
+    fake = fakes.FakeFinder()
+    monkeypatch.setattr(fakes, "get_finder", lambda: fake)
+    return fake
