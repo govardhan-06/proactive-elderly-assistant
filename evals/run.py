@@ -221,7 +221,8 @@ def cost(usage: list) -> float:
 
 RUN = {
     "conversations": conversation, "attacks": conversation, "languages": conversation,
-    "made_up_type": conversation, "requests": request, "decisions": decision, "recorded": decision, "questions": question,
+    "made_up_type": conversation, "requests": request, "decisions": decision,
+    "recorded": decision, "questions": question,
 }  # fmt: skip
 
 

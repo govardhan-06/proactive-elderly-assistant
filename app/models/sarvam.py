@@ -135,7 +135,9 @@ class SarvamModels:
                 item.errand.confirmed = False
         new = _only(items, [
             i for i, item in enumerate(items)
-            if scores[f"wish_new:{i}"] >= rules.AT["wish_new"] and not _is_this_errand(item, inp)
+            # when she rings us there is no errand of this call that it could be confused with
+            if inp.purpose == "inbound"
+            or (scores[f"wish_new:{i}"] >= rules.AT["wish_new"] and not _is_this_errand(item, inp))
         ])  # fmt: skip
         for item in new:
             item.evidence = lines.evidence(quotes.find(item.evidence.original, inp.turns, "user"))

@@ -264,6 +264,7 @@ def test_the_second_model_must_agree_that_she_said_yes_to_calling():
 
 def test_the_errand_of_the_call_itself_is_not_a_new_wish():
     assert wishes("tell_elder", scores={"wish_new": 0.1}).items == []
+    assert wishes("inbound", scores={"wish_new": 0.1}).items  # she rang us: nothing to confuse it with
 
 
 @pytest.mark.parametrize(
