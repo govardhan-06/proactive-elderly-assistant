@@ -18,7 +18,7 @@ DAYS = set("monday tuesday wednesday thursday friday saturday sunday today tomor
 
 
 def find(quote: str | None, turns: list[Turn], role: str) -> int | None:
-    """The number (from 1) of the turn that holds the quote, in either language."""
+    """The number (from 1) of the turn that holds most of the quote, in either language."""
     wanted = _plain(quote or "")
     if len(wanted) < 2:
         return None
@@ -30,6 +30,10 @@ def find(quote: str | None, turns: list[Turn], role: str) -> int | None:
         share = max([_share(wanted, text) for text in texts] + [_share_by_word(quote, texts)])
         if share > best:
             best, where = share, number
+    if best < ENOUGH:  # what she wants in one turn, how many in the next
+        both = [[turn.original or "", turn.english or ""] for turn in turns if turn.role == role]
+        whole = [_plain("".join(texts)) for texts in zip(*both, strict=True)]
+        best = max((_share(wanted, text) for text in whole), default=0)
     return where if best >= ENOUGH else None
 
 

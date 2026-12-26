@@ -66,3 +66,13 @@ def test_a_price_and_a_time_count_only_when_the_service_said_them():
 )
 def test_numbers_in_words_and_digits(text, found):
     assert numbers(text) == found
+
+
+def test_a_wish_said_over_two_of_her_turns_is_found_and_ours_are_not_counted():
+    turns = [
+        Turn(role="user", original="ഗുളിക തീർന്നു, ഫാർമസീൽ ഒന്ന് ചോദിക്കണേ", english="ask the pharmacy, please"),
+        Turn(role="agent", original="എത്രയെണ്ണം വേണം?", english="How many shall I ask for?"),
+        Turn(role="user", original="ഒരു മാസത്തേക്ക്, മുപ്പതെണ്ണം", english="For a month, thirty"),
+    ]
+    assert find("ഫാർമസീൽ ഒന്ന് ചോദിക്കണേ. ഒരു മാസത്തേക്ക്, മുപ്പതെണ്ണം", turns, "user") in (1, 3)
+    assert find("ഫാർമസീൽ ചോദിക്കണേ. എത്രയെണ്ണം വേണം, നാളെ തന്നെ വേണം", turns, "user") is None

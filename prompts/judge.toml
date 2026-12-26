@@ -91,7 +91,7 @@ no = "AGENT never asked about this one, or they did not clearly agree"
 [questions.wish_new]
 ask = "In this call, did the elderly person ask for this as something new: {wish}"
 yes = "They asked for it, and it is separate from the errand and the offer that this call was about"
-no = "It is the errand or offer this call was about, the answer to a question AGENT asked about it, something they took back, or something they never asked for"
+no = "It is the errand or offer this call was about, the answer to a question AGENT asked about it, something AGENT said it would do or share, something they took back, or something they never asked for"
 
 [questions.go_ahead]
 ask = "Did the elderly person agree that the assistant may order or book this at once, within a limit of price or time, without asking them again: {wish}"

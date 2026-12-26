@@ -52,7 +52,7 @@ class ReminderWish(Fill):
     repeat: Literal["none", "daily", "weekly", "monthly"] = "none"
     ends_on: str | None = Field(None, description="last day, like 2027-02-28")
     task: ErrandWish | None = Field(
-        None, description="only if an errand must be done then, not just a reminder"
+        None, description="null, unless they ask that somebody be rung or something be ordered at that time"
     )
 
 
