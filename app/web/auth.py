@@ -186,3 +186,9 @@ def operator(request: Request) -> dict:
     if not same(session.get("mark", ""), _keyed("operator", password)):
         raise _go("/operator/login")
     return session
+
+
+def operator_form(session: Annotated[dict, Depends(operator)], csrf: Annotated[str, Form()] = "") -> dict:
+    if not token_matches(session, csrf):
+        raise _go("/operator?said=old_page")
+    return session

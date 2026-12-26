@@ -13,6 +13,7 @@ from app.web.words import Around, call_line, quotes, rupees, when
 
 ALERTS_SHOWN = timedelta(days=2)
 PAGE = 30
+OPERATOR_TIME = ZoneInfo("Asia/Kolkata")  # the operator sees people in any timezone; this is the default one
 LIVE = (
     "(c.state in ('queued', 'starting', 'active')"
     " or (c.state = 'ended' and c.result = 'connected' and c.read_at is null))"
@@ -79,7 +80,6 @@ def now_page(v: Viewer) -> dict[str, Any]:
         "errands": [errand_card(v, row["id"]) for row in open_ids],
         "last": errand_card(v, last[0]["id"]) if last and not open_ids else None,
         "paused": until and ("until you resume" if until == FOREVER else f"until {when(until, v.now)}"),
-        "stopped": _all_stopped(v),
     }
 
 
@@ -232,7 +232,7 @@ def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
         call=call[0] if call else None,
         waits_for=row["waits_for"],
         paused_until=v.paused_until(),
-        stopped=_all_stopped(v),
+        stopped=calls_stopped(v.tx)[0],
         resumes=v.local(wakes["due_at"]) if v.now < (wakes["due_at"] or v.now) < FOREVER else None,
         shared=tuple(yes[0]["shared_fields"]) if yes else (),
         given=given or None,
@@ -463,12 +463,27 @@ def _spent_today(v: Viewer) -> str:
     return _cost_words(row["calls"], row["paise"])
 
 
-def _all_stopped(v: Viewer) -> bool:
-    return v.rows("select is_on from switches where name = 'pause_everything'")[0]["is_on"]
+def calls_stopped(tx: Tx) -> tuple[bool, datetime | None]:
+    """Whether the operator stopped all calls, and when if it was done on the operator page."""
+    row = tx.execute(
+        "select is_on, (select case when kind = 'calls_stopped' then created_at end from events"
+        "   where person_id is null and kind in ('calls_stopped', 'calls_started') order by id desc limit 1"
+        " ) as since from switches where name = 'pause_everything'"
+    ).fetchone()
+    return row["is_on"], row["since"] if row["is_on"] else None
+
+
+def stopped_line(tx: Tx, now: datetime) -> str | None:
+    """`now` is in the reader's timezone. None while calls are on."""
+    stopped, since = calls_stopped(tx)
+    if not stopped:
+        return None
+    return "All calls are stopped" + (f" since {when(since.astimezone(now.tzinfo), now)}." if since else ".")
 
 
 # ---- for the operator, who sees everyone
 def operator_page(tx: Tx) -> dict[str, Any]:
+    now = clock.now().astimezone(OPERATOR_TIME)
     decisions = tx.execute(
         "select d.id, d.created_at, d.person_id, d.errand_id, d.step, d.offered, d.tool, d.arguments,"
         " d.allowed, d.gate_reason, w.reason, w.note, u.latency_ms, u.tokens_in, u.tokens_out, u.cost_paise"
@@ -476,14 +491,16 @@ def operator_page(tx: Tx) -> dict[str, Any]:
         " order by d.id desc limit 100"
     ).fetchall()
     for row in decisions:
+        row["at"] = when(row["created_at"].astimezone(OPERATOR_TIME), now)
         offered = row["offered"] if isinstance(row["offered"], list) else list(row["offered"])
         row["offered"] = [str(o.get("name", o)) if isinstance(o, dict) else str(o) for o in offered]
         row["cost"] = f"₹{float(row['cost_paise']) / 100:.2f}" if row["cost_paise"] is not None else ""
     unmatched = tx.execute(
         "select id, created_at, level, text, evidence from events where person_id is null"
-        " order by id desc limit 50"
+        " and kind not in ('calls_stopped', 'calls_started') order by id desc limit 50"
     ).fetchall()
     for row in unmatched:
+        row["at"] = when(row["created_at"].astimezone(OPERATOR_TIME), now)
         row["quotes"] = quotes(row["evidence"])
         row["notes"] = words.notes(row["evidence"])
-    return {"decisions": decisions, "unmatched": unmatched}
+    return {"decisions": decisions, "unmatched": unmatched, "stopped": stopped_line(tx, now)}

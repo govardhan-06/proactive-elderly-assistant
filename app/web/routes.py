@@ -38,6 +38,8 @@ SAID = {  # shown once after a form; the address only carries the name
     "maybe_done": "This may already have gone through, so nothing was changed. Please check with them.",
     "paused": "Paused. Only urgent alerts still ring the family phone.",
     "resumed": "Resumed. Waiting work continues now.",
+    "stopped": "Stopped. No new call is placed. A call that is already going on is not cut off.",
+    "started": "Calls have started again. Waiting work continues now.",
     "gone": "That was already finished or cancelled. Nothing was changed.",
     "old_page": "That page was out of date. Nothing was changed. Please try again.",
 }
@@ -49,6 +51,7 @@ templates.env.filters |= {"hide_numbers": words.hide_numbers, "mask": words.mask
 
 Family = Annotated[dict, Depends(auth.family)]
 FamilyForm = Annotated[dict, Depends(auth.family_form)]
+OperatorForm = Annotated[dict, Depends(auth.operator_form)]
 Text = Annotated[str, Form()]
 
 
@@ -91,6 +94,7 @@ def person_page(
         person=v.person["name"],
         lang=v.lang,
         updated=words.clock_time(v.now),
+        stopped=views.stopped_line(tx, v.now),
         problem=problem,
         form=form or {},
         when=v.when,
@@ -309,8 +313,40 @@ def resume(session: FamilyForm):
 # ---- operator
 @router.get("/operator")
 def operator_page(request: Request, session: Annotated[dict, Depends(auth.operator)]):
+    return _operator_page(request, session)
+
+
+def _operator_page(request: Request, session: dict, problem: str = "") -> HTMLResponse:
     with db.transaction() as tx:
-        return show(request, "operator", **views.operator_page(tx))
+        content = views.operator_page(tx)
+    status_code = 400 if problem else 200
+    return show(request, "operator", status_code, csrf=session["csrf"], problem=problem, **content)
+
+
+@router.post("/operator/stop")
+def stop_calls(session: OperatorForm):
+    with db.transaction() as tx:
+        if not _calls_stopped(tx):
+            actions.stop_everything(tx)
+            actions.record_event(tx, None, "calls_stopped", "The operator stopped all calls.")
+    return go("/operator", "stopped")
+
+
+@router.post("/operator/start")
+def start_calls(request: Request, session: OperatorForm, sure: Text = ""):
+    if sure != "yes":
+        return _operator_page(request, session, "Nothing was changed. Tick the box to start calls again.")
+    with db.transaction() as tx:
+        if _calls_stopped(tx):
+            actions.start_everything(tx)
+            actions.record_event(tx, None, "calls_started", "The operator started calls again.")
+    return go("/operator", "started")
+
+
+def _calls_stopped(tx: db.Tx) -> bool:
+    """Locked, so that two clicks at once are recorded once."""
+    row = tx.execute("select is_on from switches where name = 'pause_everything' for update").fetchone()
+    return row["is_on"]
 
 
 @router.get("/operator/login")
