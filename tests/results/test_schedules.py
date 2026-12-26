@@ -118,13 +118,14 @@ def test_a_plain_reminder_rings_her_at_its_time_and_ends_when_heard(day):
     assert day.desk.count("wakeups", "reason = 'reminder_due'") == 0
 
 
-def test_her_own_early_reminder_rings_early_and_the_familys_waits(day):
+def test_an_early_reminder_from_her_or_family_rings_early_and_the_agents_waits(day):
     day.go("2027-01-11 05:00", timedelta(hours=1))
     remind(day, "2027-01-11 06:00")
     remind(day, "2027-01-11 06:30", created_by="family")
-    day.answers = ["heard", "heard"]
+    remind(day, "2027-01-11 07:00", created_by="agent")
+    day.answers = ["heard", "heard", "heard"]
     day.go("2027-01-11 09:00")
-    assert day.times() == ["11 06:00", "11 08:00"]
+    assert day.times() == ["11 06:00", "11 06:30", "11 08:00"]
 
 
 def test_reminders_due_together_share_the_call_already_waiting(day):

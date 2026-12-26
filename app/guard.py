@@ -47,8 +47,8 @@ def may_contact(
 
     The number must be the one that purpose rings: hers, her family's, or one of her contacts'.
     event_id: the alert a tell_family call is about; a red one skips her hours, her pause and every cap.
-    reminder_id: one she set herself may ring outside call hours within an hour of the time she chose,
-    counted from reminders.pending_since. A call moved to another time waits for call hours.
+    reminder_id: one that she or her family set, not the agent, may ring outside call hours within an hour
+    of the chosen time, counted from reminders.pending_since. A moved call waits for call hours.
     conversation_id: the row being delivered, so that it does not count against itself.
     "not_now" is a delay and never a failed try. Its `until` is in her timezone, db.FOREVER while she is
     paused with no end, and None when it depends on another call or on pause_everything.
@@ -73,7 +73,7 @@ def may_contact(
 
     if not red_alert:
         now = clock.now().astimezone(ZoneInfo(person["timezone"]))
-        any_hour = purpose == "tell_elder" and _is_her_chosen_time(tx, person_id, reminder_id, now)
+        any_hour = purpose == "tell_elder" and _is_chosen_time(tx, person_id, reminder_id, now)
         reason, until = _wait(tx, ids, purpose, now, person["paused_until"], any_hour)
         if until > now:
             return Verdict(status="not_now", reason=reason, until=until)
@@ -139,10 +139,10 @@ def _is_red_alert(tx: Tx, person_id: int, purpose: Purpose, event_id: int | None
     )
 
 
-def _is_her_chosen_time(tx: Tx, person_id: int, reminder_id: int | None, now: datetime) -> bool:
+def _is_chosen_time(tx: Tx, person_id: int, reminder_id: int | None, now: datetime) -> bool:
     reminder = tx.execute(
         "select coalesce(pending_since, next_at) as chosen from reminders"
-        " where id = %s and person_id = %s and created_by = 'person'",
+        " where id = %s and person_id = %s and created_by in ('person', 'family')",
         [reminder_id, person_id],
     ).fetchone()
     if reminder is None or reminder["chosen"] is None:
