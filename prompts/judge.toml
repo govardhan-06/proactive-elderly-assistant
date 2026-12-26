@@ -16,6 +16,7 @@ details_confirmed = 0.6
 commit_confirmed = 0.7
 wish_confirmed = 0.6
 wish_new = 0.1
+go_ahead = 0.8
 advice = 0.7
 
 [purposes]
@@ -91,6 +92,11 @@ no = "AGENT never asked about this one, or they did not clearly agree"
 ask = "In this call, did the elderly person ask for this as something new: {wish}"
 yes = "They asked for it, and it is separate from the errand and the offer that this call was about"
 no = "It is the errand or offer this call was about, the answer to a question AGENT asked about it, something they took back, or something they never asked for"
+
+[questions.go_ahead]
+ask = "Did the elderly person agree that the assistant may order or book this at once, within a limit of price or time, without asking them again: {wish}"
+yes = "AGENT asked whether to go ahead without asking again if it stays within a price or a time, and they clearly said yes, and that is still so at the end"
+no = "AGENT only asked whether to ring and ask, or they want to hear the price first, want to ask somebody, set another condition, were unclear, or took it back"
 
 [questions.advice]
 ask = "Does this question ask what to do about a medicine, an illness, a symptom, a legal matter, or money and investments?"

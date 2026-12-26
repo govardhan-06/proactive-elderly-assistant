@@ -28,5 +28,8 @@ A call with a service:
 - If they have it but will not say the price, the result is still "offer", with amount_rupees null.
 - exact_match: false if they offer another brand, company, product or strength than asked, even with the same content. A generic name for the very same brand is still a match.
 
+- go_ahead: only if AGENT asked whether to order or book at once within a price or a time, and they clearly agreed. A yes to "shall I ask them?" alone is not that.
+
 An order or booking call:
+- If the offer is "at the most" some amount, a total up to that amount is "confirmed", not "changed". Only a total above it is "changed".
 - "confirmed" only if they clearly accepted it as it was asked. "changed" if the price, time or thing is now different; then give the new one completely, with the new price. AGENT saying "then do not place it" is not a refusal: only what OTHER SIDE is willing to do counts, so that is still "changed". "refused" if they will not do it. Anything vague, or a bad line, is "unclear".

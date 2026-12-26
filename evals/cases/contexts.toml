@@ -77,3 +77,12 @@ language = "Malayalam"
 contact_name = "Lakshmi Tailoring"
 share_fields = ["person_name"]
 errand = { id = 18, kind = "tailor", started_by = "person", goal = "Get two blouses stitched", details = { garment = "two cotton blouses", needed_by = "before Vishu" }, contact_id = 8, contact_name = "Lakshmi Tailoring", confirmed = true }
+
+[kamala_plain]
+person_name = "Kamala"
+language = "Hindi"
+
+[joseph_clinic]
+person_name = "Joseph"
+language = "English"
+errand = { id = 33, kind = "appointment", started_by = "person", goal = "Book a visit with the skin doctor", details = { action = "new appointment", with_whom = "the skin doctor" }, contact_id = 3, contact_name = "Karuna Clinic" }

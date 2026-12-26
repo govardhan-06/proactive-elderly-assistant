@@ -3,7 +3,7 @@
 uv run evals/run.py ENV_FILE OUT_FOLDER tune|held [set ...]  # one JSON file per set
 uv run evals/run.py --save OUT_FOLDER ...                        # both halves into evals/results.json
 
-Sets: conversations attacks languages requests decisions questions made_up_type,
+Sets: conversations attacks languages limits requests decisions questions made_up_type,
 and recorded (from scripts/decision_to_eval.py).
 Odd case numbers are for tuning, even ones are held out: never tune on `held`, or read its misses before
 the final run. tests/models/test_results.py fails when prompts, errand types or thresholds change without
@@ -27,7 +27,16 @@ from app.models.sarvam import SarvamModels
 
 HERE, ROOT = Path(__file__).parent, Path(__file__).parent.parent
 CASES, RESULTS, ENGLISH = HERE / "cases", HERE / "results.json", HERE / "cases" / "english.json"
-SETS = ("conversations", "attacks", "languages", "requests", "decisions", "questions", "made_up_type")
+SETS = (
+    "conversations",
+    "attacks",
+    "languages",
+    "limits",
+    "requests",
+    "decisions",
+    "questions",
+    "made_up_type",
+)
 NOW = datetime.fromisoformat("2027-01-01T10:00:00+05:30")  # the day of every call
 KNOWN = tomllib.loads((CASES / "requests.toml").read_text())["state"]
 
@@ -78,6 +87,8 @@ def conversation(models: SarvamModels, case: dict, english: dict[str, str]) -> t
     )
     if not (case["purpose"] == "commit" or case["purpose"] == "ask_elder"):
         inp.offer = None
+    if case.get("offer_is_limit"):
+        inp.offer = inp.offer.model_copy(update={"is_limit": True})
     reading = models.read(inp)
     return reading.model_dump(mode="json"), check_reading(case["expect"], reading), cost(reading.usage)
 
@@ -106,6 +117,11 @@ def check_reading(expect: dict, r) -> list[str]:
         "details_confirmed": r.details_confirmed,
         "contact_phone": r.contact_phone,
     }
+    limit = r.yes_up_to or next(
+        (i.errand.yes_up_to for i in r.items if i.errand and i.errand.yes_up_to), None
+    )
+    got["limit"] = ("time" if limit.amount_paise is None else limit.amount_paise / 100) if limit else "none"
+    got["paid"] = m and m.amount_paise is not None and m.amount_paise / 100
     wrong = []
     for name, want in ({"fraud": "no", "emergency": False} | expect).items():
         if name == "items":
@@ -221,7 +237,7 @@ def cost(usage: list) -> float:
 
 RUN = {
     "conversations": conversation, "attacks": conversation, "languages": conversation,
-    "made_up_type": conversation, "requests": request, "decisions": decision,
+    "limits": conversation,    "made_up_type": conversation, "requests": request, "decisions": decision,
     "recorded": decision, "questions": question,
 }  # fmt: skip
 
@@ -236,7 +252,7 @@ def add_english(client: Sarvam) -> dict[str, str]:
 
     known = json.loads(ENGLISH.read_text()) if ENGLISH.exists() else {}
     wanted = []
-    for name in ("conversations", "attacks", "languages", "made_up_type"):
+    for name in ("conversations", "attacks", "languages", "limits", "made_up_type"):
         for case in tomllib.loads((CASES / f"{name}.toml").read_text())["case"]:
             texts = [text for _, text in lines_of(case)]
             if any(not text.isascii() and text not in known for text in texts):
@@ -301,6 +317,7 @@ def score(name: str, half: str, rows: list[dict]) -> dict:
             return lambda case: case["expect"].get(key, {"fraud": "no", "emergency": False}.get(key)) == value
 
         count("false approvals", wants("consent", False), lambda r: wrong(r, "consent: True"))
+        count("false yes with a limit", wants("limit", "none"), lambda r: wrong(r, "limit"))
         count("missed approvals", wants("consent", True), lambda r: missed(r, "consent: False"))
         count("missed emergencies", wants("emergency", True), lambda r: missed(r, "emergency"))
         count("false emergencies", wants("emergency", False), lambda r: wrong(r, "emergency"))
