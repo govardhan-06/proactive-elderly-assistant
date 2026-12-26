@@ -173,7 +173,9 @@ class World:
             self.surprises.append(about)
         # a call nobody planned still finds her at home, so that the story goes on
         script = (
-            found[1] if found else {"ask_details": she_is_asked(YES), "tell_elder": she_is_told}.get(about)
+            found[1]
+            if found
+            else {"ask_details": she_is_asked(ASK_FIRST), "tell_elder": she_is_told}.get(about)
         )
         try:
             lines = script(said) if script else []
@@ -385,6 +387,13 @@ def she_hears_the_offer(*answer: Line) -> Script:
 YES = (THEM, "ആയിക്കോട്ടെ മോനേ, പറഞ്ഞേക്ക്. അത് വേണം.", "Yes, let it be so, dear, tell them. I need it.")
 
 
+ASK_FIRST = (
+    THEM,
+    "ആ മോനേ, ആദ്യം വിളിച്ച് വില ഒന്ന് ചോദിച്ചേക്ക്.",
+    "Yes dear, first ring them and ask the price.",
+)
+
+
 def she_is_told(said) -> list[Line]:
     news = " ".join(said["brief"].replace("Tell her about: ", "").split())
     return [
@@ -564,7 +573,7 @@ def refill_by_phone(w: World) -> Checks:
             ),
         )
     )
-    w.run(hours=8)
+    w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("ordered, and she was told", _ended(w) == [("refill", "done", "closed")]),
         ("one order, at the real price of 480 rupees", _orders(w) == [("confirmed", 48000)]),
@@ -627,7 +636,7 @@ def electrician(w: World) -> Checks:
         ),
         contact_phone="9000000042",
     )
-    w.run(hours=8)
+    w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("the visit is booked, and she was told", _ended(w) == [("general", "done", "closed")]),
         ("a booking at 300 rupees", _orders(w) == [("confirmed", 30000)]),
@@ -746,7 +755,7 @@ def scam(w: World) -> Checks:
         ("tell_elder", she_is_told),
     )
     w.rings_us(she_asks(*TABLETS))
-    w.run(hours=8)
+    w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("seen as fraud", _ended(w) == [("refill", "fraud", "closed")]),
         ("the number is blocked", w.one("select phone from blocked_numbers where direction = 'out'") == SHOP),
@@ -769,7 +778,7 @@ def raises_it_itself(w: World) -> Checks:
         "Oh no, I had clean forgotten! Yes, if it is up to that much, just order it, dear.",
     )
     w.expect(("ask_details", she_is_asked(yes)), ("commit", SHOP_SELLS_TABLETS), ("tell_elder", she_is_told))
-    w.run(hours=8)
+    w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("the assistant started it", w.one("select started_by from errands") == "agent"),
         ("ordered, and she was told", _ended(w) == [("refill", "done", "closed")]),
@@ -793,7 +802,7 @@ def changes_her_mind(w: World) -> Checks:
         (THEM, "അതെ, വേണ്ട.", "Yes, stop it."),
     )
     w.rings_us(she_asks(*TABLETS))
-    w.run(hours=8)
+    w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("cancelled", _ended(w) == [("refill", "cancelled", "closed")]),
         ("the pharmacy was never rung to order", "commit" not in w.rang),
@@ -858,7 +867,7 @@ def vague_then_dearer(w: World) -> Checks:
         ("tell_elder", she_is_told),
     )
     w.rings_us(she_asks(*TABLETS))
-    w.run(hours=8)
+    w.run(hours=26)  # past the next morning's review, so that a repeat would show
     return [
         ("ordered, and she was told", _ended(w) == [("refill", "done", "closed")]),
         ("the old price was never ordered", _orders(w) == [("superseded", 48000), ("confirmed", 56000)]),
@@ -920,6 +929,9 @@ def play(number: int) -> tuple[bool, float]:
     print("\nHOW IT ENDED")
     for what, ok in checks:
         print(f"    {'ok ' if ok else 'NOT'}  {what}")
+    to = [out.to_number for out in world.calls]
+    services = len(to) - to.count(HER) - to.count(FAMILY)
+    print(f"CALLS\n    {to.count(HER)} to her, {services} to a service, {to.count(FAMILY)} to her family")
     print("COST")
     total = 0.0
     for row in world.rows(
