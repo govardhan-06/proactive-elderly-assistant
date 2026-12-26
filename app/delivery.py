@@ -149,7 +149,7 @@ def _prepare(call: dict, build: Callable[[db.Tx, int], Outgoing]) -> Outgoing:
             "ref": call["ref"],
             "purpose": "family_alert" if call["event_id"] else call["purpose"],
         }
-        if call["purpose"] in TO_SERVICES:
+        if call["purpose"] not in ("ask_elder", "tell_elder"):
             fixed["known_facts"] = ""
         out = out.model_copy(
             update={
@@ -359,7 +359,7 @@ def _with_original_text(row: dict, result: ConversationResult) -> ConversationRe
     except Exception as error:
         log.warning("no original text for inbox row %s: %s", row["id"], _describe(error))
         return result
-    return result.model_copy(update={"turns": found.turns}) if found and found.turns else result
+    return result.model_copy(update={"turns": sarvam.join_turns(result.turns, found.turns if found else [])})
 
 
 def _try_later(row: dict, error: str) -> None:

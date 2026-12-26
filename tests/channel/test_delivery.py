@@ -84,7 +84,24 @@ def test_a_red_alert_is_marked_for_the_voice_agent(live_make, person, fake_chann
     delivery.deliver(
         live_make.conversation(person, "tell_family", event_id=event, other_number="+919000000002")
     )
-    assert fake_channel.sent[0].variables["purpose"] == "family_alert"
+    [out] = fake_channel.sent
+    assert (out.variables["purpose"], out.variables["known_facts"]) == ("family_alert", "")
+
+
+def test_a_message_to_family_never_carries_her_facts(live_make, person, fake_channel):
+    item = live_make.item(person, "tell_family")
+    call = live_make.conversation(person, "tell_family", item_id=item, other_number="+919000000002")
+    delivery.deliver(call)
+    [out] = fake_channel.sent
+    assert (out.variables["purpose"], out.variables["known_facts"]) == ("tell_family", "")
+    assert get(live_make, call)["variables"]["known_facts"] == ""
+
+
+def test_a_question_to_her_carries_her_facts(live_make, person, fake_channel):
+    errand = live_make.errand(person)
+    call = live_make.conversation(person, "ask_elder", errand_id=errand, other_number="+919000000001")
+    delivery.deliver(call)
+    assert fake_channel.sent[0].variables["known_facts"] == "her facts"
 
 
 def test_her_own_reminder_rings_before_calling_hours(live_make, person, fake_channel, at, call):
@@ -332,14 +349,32 @@ def test_a_late_result_replaces_lost(live_make, call, fake_channel, facts):
     assert get(live_make, call)["state"] == "ended" and len(facts.results) == 1
 
 
-def test_missing_original_text_is_looked_up(live_make, call, fake_channel, facts):
+def said(*texts, language="english"):
+    return [{"role": "user", language: text} for text in texts]
+
+
+@pytest.mark.parametrize(
+    "looked_up, kept",
+    [
+        (said("വേണം", language="original"), [(None, "yes"), (None, "no, wait")]),
+        (
+            said("വേണം", "വേണ്ട", language="original"),
+            [("വേണം", "yes"), ("വേണ്ട", "no, wait")],
+        ),
+    ],
+    ids=["shorter: ignored", "same length: joined"],
+)
+def test_original_text_never_removes_what_the_webhook_said(
+    live_make, call, fake_channel, facts, looked_up, kept
+):
     delivery.deliver(call)
     row = get(live_make, call)
     ref = str(row["ref"])
-    fake_channel.results[ref] = found(row)
-    payload = payloads.outbound(ref, "+919000000001")
+    fake_channel.results[ref] = found(row, turns=looked_up)
+    spoken = [{"role": "user", "en_text": text} for text in ("yes", "no, wait")]
+    payload = payloads.outbound(ref, "+919000000001", interaction_transcript=spoken)
     delivery.process_inbox(take(live_make, "webhook", f"outbound:{ref}", call, payload))
-    assert facts.results[0][1].turns[0].original == "ശരി"
+    assert [(t.original, t.english) for t in facts.results[0][1].turns] == kept
 
 
 def test_her_incoming_call_is_recorded_with_its_cost(live_make, person, fake_channel, facts):

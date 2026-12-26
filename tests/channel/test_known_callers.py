@@ -58,6 +58,33 @@ def test_a_changed_fact_is_sent_once(line, live_make, redis, facts_text):
     ]
 
 
+UNKNOWN = {"caller_status": "unknown", "speaking_to": "", "known_facts": "", "errand_guide": ""}
+
+
+def test_a_number_that_is_no_longer_hers_becomes_unknown(line, live_make, redis, facts_text):
+    moved = live_make.person(phone="+919000000001")
+    removed = live_make.person(phone="+919000000002")
+    facts_text[moved] = facts_text[removed] = "private"
+    known_callers.sync()
+    redis()
+    live_make.tx.execute("update people set phone = '+919000000003' where id = %s", [moved])
+    assert known_callers.sync() == 2
+    redis()
+    live_make.tx.execute("delete from people where id = %s", [removed])
+    line.answers["/cohorts/stream"] = httpx.Response(500)
+    with pytest.raises(httpx.HTTPStatusError):
+        known_callers.sync()
+    line.answers["/cohorts/stream"] = {}
+    redis()
+    assert known_callers.sync() == 1  # nobody else changed, and the failed one is sent again
+    redis()
+    assert known_callers.sync() == 0
+    _, change, _, last = [body["users"] for body in line.bodies("/cohorts/stream")]
+    assert [user["user_phone_number"] for user in change] == ["+919000000003", "+919000000001"]
+    assert change[1]["app_variables"] == UNKNOWN
+    assert last == [{"user_phone_number": "+919000000002", "app_variables": UNKNOWN}]
+
+
 def test_a_failed_update_is_sent_again(line, live_make, redis):
     live_make.person()
     line.answers["/cohorts/stream"] = httpx.Response(500)
