@@ -136,6 +136,9 @@ def open_errand(
     else:
         memory = memory or _same_supply(state, fields, given)
     usual = {k: str(v) for k, v in (memory["data"] if memory else {}).items() if k in fields and v}
+    if given:  # "Mednol 10 mg" is not her usual 5 mg: then she is asked
+        stored = _words(" ".join(usual.values()))
+        usual = usual if _words(given.get(fields[0])) <= stored else {}
     details = usual | given
     contact_id = _known_contact(state, draft)
     if contact_id is None and draft.contact_phone:
@@ -150,16 +153,17 @@ def open_errand(
     contact = tx.execute("select used_at, source from contacts where id = %s", [contact_id]).fetchone()
     trusted = contact and (contact["used_at"] or contact["source"] in ("setup", "family"))
     message = bool(errand_type) and "message" in errand_type.commits
-    # only a free message can carry something private; other kinds say their fixed fields and nothing else
+    # only a free message can carry something private; other kinds say their fixed fields and nothing else.
+    # Her yes to "shall I call X and ask Y" is a yes to saying Y, private or not
     personal = message and (draft.has_personal or mentions(request_text(errand_type, details), state.private))
-    # her yes to "shall I call X and ask Y" counts only for exactly that X and Y
     confirmed = (
         draft.confirmed
         and started_by == "person"
         and she_named_it
         and trusted
-        and not (personal or draft.message or after)
+        and not (draft.message or after)
     )
+    personal = personal and not confirmed
     evidence = item_id and state.item(item_id).evidence
     columns = {
         "person_id": state.person_id,
@@ -192,18 +196,23 @@ def open_errand(
 def _same_supply(state: State, fields: list[str], given: dict[str, str]) -> dict[str, Any] | None:
     """So that the agent does not raise by itself what she has just asked for. A type's first field names
     the thing itself."""
-    if not fields:
-        return None
-    wanted = _words(given.get(fields[0]))
+    wanted = _things(given.get(fields[0])) if fields else set()
     for memory in state.memory:
-        stored = _words(memory["data"].get(fields[0]))
-        if memory["kind"] != "supply" or memory["in_progress"] or not (wanted and stored):
-            continue
-        # "Amlodipine 5 mg" is "Amlodipine" with strength "5 mg"; "Telma H" is not "Telma"
-        details = set().union(*(_words(memory["data"].get(field)) for field in fields[1:]))
-        if wanted & stored and wanted ^ stored <= details:
+        names = [memory["data"].get(fields[0]), memory["key"], memory["value"]] if fields else []
+        if (
+            memory["kind"] == "supply"
+            and not memory["in_progress"]
+            and any(wanted & _things(n) for n in names)
+        ):
             return memory
     return None
+
+
+def _things(text: str | None) -> set[str]:
+    """ "bread and 2 litres of milk" is {"bread", "milk"}: the names, without how much. "Telma H" is one."""
+    parts = re.split(r"[,;\n]|\band\b", (text or "").casefold())
+    names = (re.sub(r"\b\d[\d.]*\s*[^\W\d]*|\bof\b", " ", part) for part in parts)
+    return {" ".join(re.findall(r"\w+", name)) for name in names} - {""}
 
 
 def _words(text: str | None) -> set[str]:

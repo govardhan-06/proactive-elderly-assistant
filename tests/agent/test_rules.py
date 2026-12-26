@@ -276,7 +276,7 @@ def test_a_draft_for_an_unknown_contact_id_is_not_trusted(world):
         ({}, True, True),
         ({}, False, False),  # the family asked: she is still asked herself
         ({"message": True, "kind": "general", "details": {"request": "hello"}}, True, False),
-        ({"kind": "general", "details": {"request": "visit Testa"}}, True, False),
+        ({"kind": "general", "details": {"request": "mend the fan"}, "has_personal": True}, True, True),
     ],
 )
 def test_a_yes_in_the_request_counts_only_for_her_and_a_plain_question(world, draft, phone, confirmed):
@@ -328,20 +328,32 @@ def test_a_schedule_is_not_cancelled_in_the_wake_that_made_it(world):
 
 
 @pytest.mark.parametrize(
-    "said, stored, same",
+    "kind, said, stored, same",
     [
-        ("Mednol 5 mg", "Mednol", True),
-        ("mednol 5mg", "Mednol", True),
-        ("Mednol", "Mednol 5 mg", True),
-        ("Mednol H", "Mednol", False),
-        ("Mednol", "Mednol-H", False),
-        ("Mednol 10 mg", "Mednol", False),
-        ("Other", "Mednol", False),
+        ("refill", "Mednol 5 mg", "Mednol", True),
+        ("refill", "mednol 5mg", "Mednol", True),
+        ("refill", "Mednol", "Mednol 5 mg", True),
+        ("refill", "Mednol H", "Mednol", False),
+        ("refill", "Mednol", "Mednol-H", False),
+        ("grocery", "2 litres of milk", "milk", True),
+        ("grocery", "bread, 1 litre milk and eggs", "milk", True),
+        ("grocery", "coconut milk", "milk", False),
+        ("general", "gas cylinder", "Gas cylinder", True),
     ],
 )
-def test_her_request_is_linked_to_the_supply_only_when_it_is_the_same_thing(world, said, stored, same):
-    details = {"medicine": stored, "strength": "5 mg", "quantity": "30"}
-    supply = world.supply(data=details)
-    item = world.errand_item(kind="refill", details={"medicine": said})
-    registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": "refill"})
+def test_what_she_asks_for_is_linked_to_the_supply_it_is_about(world, kind, said, stored, same):
+    field = {"refill": "medicine", "grocery": "items", "general": "request"}[kind]
+    supply = world.supply(key=stored, value=stored, data={} if kind == "general" else {field: stored})
+    item = world.errand_item(kind=kind, details={field: said})
+    registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": kind})
     assert world.state().errands[0].memory_id == (supply if same else None)
+
+
+def test_usual_details_are_filled_in_only_when_nothing_she_said_differs(world):
+    world.supply()
+    for said, strength in (("Mednol 5 mg", "5 mg"), ("Mednol 10 mg", None)):
+        item = world.errand_item(kind="refill", details={"medicine": said})
+        registry.attempt(world.tx, world.wake, "start_errand", {"what": f"item:{item}", "kind": "refill"})
+        errand = world.state().errands[-1]
+        assert errand.memory_id and errand.details.get("strength") == strength
+        world.tx.execute("update errands set status = 'closed', outcome = 'cancelled', closed_at = now()")
