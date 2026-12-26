@@ -10,8 +10,7 @@
 <p>{{ alert.time }}.{% if alert.reached %} {{ alert.reached }}{% endif %}</p>
 </section>
 {% endfor %}
-{% if stopped %}<p class="alert">All calls are stopped for now by the operator.</p>{% endif %}
-{% if paused %}<p class="alert">Paused {{ paused }}. Only urgent alerts still ring the family phone.</p>{% endif %}
+{% if paused and not stopped %}<p class="alert">Paused {{ paused }}. Only urgent alerts still ring the family phone.</p>{% endif %}
 
 {% if messages %}
 <h2>Messages from {{ person }}</h2>

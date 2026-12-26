@@ -14,6 +14,9 @@
 <main id="main" tabindex="-1">
 {% if said %}<p class="said" role="status">{{ said }}</p>{% endif %}
 {% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
+<div data-live id="live-stopped">
+{% if stopped %}<p class="alert"><b data-news>{{ stopped }}</b> Nobody is rung, not even for an urgent alert. Please keep an eye on this page and ring {{ person }} yourself if needed.</p>{% endif %}
+</div>
 {% block main %}{% endblock %}
 <form class="foot" method="post" action="/logout">
   <input type="hidden" name="csrf" value="{{ csrf }}">

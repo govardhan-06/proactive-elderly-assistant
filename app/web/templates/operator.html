@@ -4,13 +4,33 @@
 {% block body %}
 <header><div><h1>Operator</h1></div></header>
 <main class="wide">
+{% if said %}<p class="said" role="status">{{ said }}</p>{% endif %}
+{% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
+{% if stopped %}
+<section class="alert" aria-label="Calls">
+<b>{{ stopped }}</b>
+<form method="post" action="/operator/start"{% if problem %} aria-describedby="problem"{% endif %}>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="tick"><input type="checkbox" name="sure" value="yes" required> Yes, let the assistant ring people again</label>
+<button>Start calls again</button>
+</form>
+</section>
+{% else %}
+<section aria-label="Calls">
+<p class="status">Calls are on</p>
+<form method="post" action="/operator/stop">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="stop">Stop all calls</button>
+</form>
+</section>
+{% endif %}
 <h2>Decisions, newest first</h2>
 <div class="scroll" tabindex="0" role="region" aria-label="Decisions">
 <table>
-<thead><tr><th scope="col">When (UTC)</th><th scope="col">Person, errand</th><th scope="col">Woken by</th><th scope="col">Offered</th><th scope="col">Choice</th><th scope="col">Gate</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead>
+<thead><tr><th scope="col">When (India time)</th><th scope="col">Person, errand</th><th scope="col">Woken by</th><th scope="col">Offered</th><th scope="col">Choice</th><th scope="col">Gate</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead>
 <tbody>
 {% for d in decisions %}
-<tr><td>{{ d.created_at.strftime("%-d %b %H:%M:%S") }}</td>
+<tr><td>{{ d.at }}</td>
 <td>person {{ d.person_id }}{% if d.errand_id %}, errand {{ d.errand_id }}{% endif %}</td>
 <td>{{ d.reason }}, step {{ d.step }}{% if d.note %}<br>{{ d.note | hide_numbers }}{% endif %}</td>
 <td>{{ d.offered | join(", ") }}</td>
@@ -25,7 +45,7 @@
 </div>
 <h2>Messages from callers nobody could be matched to</h2>
 {% if unmatched %}<ul class="tl">
-{% for e in unmatched %}<li><time>{{ e.created_at.strftime("%-d %b %H:%M") }}</time><div>{% if e.level != "info" %}<span class="tag">{{ e.level }}</span> {% endif %}{{ e.text | hide_numbers }}{% for note in e.notes %}<p class="note">{{ note | hide_numbers }}</p>{% endfor %}{{ parts.quoted(e.quotes, "event-" ~ e.id, "und") }}</div></li>{% endfor %}
+{% for e in unmatched %}<li><time>{{ e.at }}</time><div>{% if e.level != "info" %}<span class="tag">{{ e.level }}</span> {% endif %}{{ e.text | hide_numbers }}{% for note in e.notes %}<p class="note">{{ note | hide_numbers }}</p>{% endfor %}{{ parts.quoted(e.quotes, "event-" ~ e.id, "und") }}</div></li>{% endfor %}
 </ul>{% else %}<p class="soft">None.</p>{% endif %}
 </main>
 {% endblock %}
