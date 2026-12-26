@@ -383,7 +383,7 @@ def she_hears_the_offer(*answer: Line) -> Script:
     """The offer and what would be shared are the app's words, said before the question."""
 
     def script(said):
-        offer = told(said["brief"], r"The offer from (.+?)\. (?:If .{1,60}? says? yes|Say all)")
+        offer = told(said["brief"], r"The offer from (.+?)\. (?:After a yes|Say all)")
         share = told(said["brief"], r"will be told: (.+?)\. Say all")
         return [
             *IS_IT_HER,
