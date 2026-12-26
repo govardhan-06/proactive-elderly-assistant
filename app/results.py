@@ -1,11 +1,837 @@
-"""Turns a finished call into facts. Not built yet."""
+"""Turns a finished call into facts: what was offered, agreed, asked for, heard, and what went wrong.
 
-from app.contracts import ConversationResult
+It writes facts and one wake-up. What to do next is the agent's choice, never made here.
+Words that came from outside go into `evidence` or an offer, never into an event's text: the agent reads that.
+"""
+
+import re
+import unicodedata
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from itertools import accumulate
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from psycopg.types.json import Jsonb
+
+from app import actions, clock, db, errand_types, guard, models, state
+from app.contracts import (
+    ConversationResult,
+    ErrandDraft,
+    ErrandType,
+    Item,
+    ModelUnavailable,
+    OfferSeen,
+    Reading,
+    ReadInput,
+    Safety,
+    Turn,
+)
+from app.db import FOREVER, Tx
+from app.numbers import BadNumber, normal_number
+
+EMERGENCY_PAUSE = timedelta(hours=2)
+COMMIT_TRIES = 3
+REMINDER_TRIES = 3
+LONGEST_CALL = timedelta(minutes=10)  # an alert from this number within it is about the same call
+SERVICE = ("ask_service", "commit")
+TO_HER = ("ask_elder", "tell_elder")
 
 
 def handle_result(conversation_id: int, result: ConversationResult) -> None:
-    raise NotImplementedError
+    """The conversation is already saved as ended or lost. Running it again changes nothing."""
+    with db.transaction() as tx:
+        conv = _conversation(tx, conversation_id)
+        if conv["state"] not in ("ended", "lost"):
+            raise ValueError(f"conversation {conversation_id} is still {conv['state']}")
+        if conv["read_at"]:
+            return
+        connected = conv["state"] == "ended" and conv["result"] == "connected"
+        question = _read_input(tx, conv, result) if connected else None
+    reading = _read(question) if question else None  # may take a while, so nothing is locked
+    with db.transaction() as tx:
+        person_id = conv["person_id"]
+        if person_id is None and connected:
+            person_id = _whose_message(tx, conv["other_number"], reading and reading.caller_claims)
+        if person_id:
+            db.lock_person(tx, person_id)
+        conv = _conversation(tx, conversation_id, lock=True)
+        if conv["read_at"]:
+            return
+        if connected:
+            _connected(tx, conv, person_id, result.turns, reading)
+        else:
+            _not_connected(tx, conv)
 
 
 def handle_alert(inbox_id: int) -> None:
-    raise NotImplementedError
+    """A red alert raised by the voice agent while the call is still going on."""
+    with db.transaction() as tx:
+        payload = tx.execute("select payload from inbox where id = %s", [inbox_id]).fetchone()["payload"]
+        if payload is None:
+            return
+        if payload["kind"] not in ("emergency", "fraud"):
+            raise ValueError("an alert is an emergency or a fraud")
+        conv = tx.execute(
+            "select * from conversations where ref::text = %s", [payload.get("ref") or None]
+        ).fetchone()
+        if conv and conv["purpose"] == "tell_family":  # they repeat our own alert back to us
+            return
+        number = conv["other_number"] if conv else payload.get("number") or ""
+        if conv:
+            person_id, with_her = conv["person_id"], conv["purpose"] in TO_HER
+        else:
+            person_id = _person_with_phone(tx, number)
+            with_her = person_id is not None
+            person_id = person_id or _whose_message(tx, number, None)
+        if person_id:
+            db.lock_person(tx, person_id)
+        since = clock.now() - LONGEST_CALL
+        _red_alert(tx, payload["kind"], person_id, number, since, conv, with_her=with_her)
+
+
+# ---- before and during the judging -------------------------------------------------
+
+
+def _conversation(tx: Tx, conversation_id: int, lock: bool = False) -> dict:
+    query = "select * from conversations where id = %s" + (" for update" if lock else "")
+    if not (conv := tx.execute(query, [conversation_id]).fetchone()):
+        raise LookupError(f"no conversation {conversation_id}")
+    return conv
+
+
+def _person_with_phone(tx: Tx, number: str) -> int | None:
+    row = tx.execute("select id from people where phone = %s", [_tidy_number(number)]).fetchone()
+    return row and row["id"]
+
+
+def _tidy_number(number: str) -> str:
+    try:
+        return normal_number(number)
+    except BadNumber:  # hidden, or from abroad
+        return number
+
+
+def _is_her(tx: Tx, conv: dict) -> bool:
+    """A call we placed to her, or one from her own number. Who really spoke is another question."""
+    if conv["purpose"] == "inbound":
+        return conv["person_id"] is not None and conv["person_id"] == _person_with_phone(
+            tx, conv["other_number"]
+        )
+    return conv["purpose"] in TO_HER
+
+
+def _read_input(tx: Tx, conv: dict, result: ConversationResult) -> ReadInput:
+    person = tx.execute("select * from people where id = %s", [conv["person_id"]]).fetchone()
+    errand = state.errand_view(tx, conv["errand_id"]) if conv["errand_id"] else None
+    kind = errand_types.load().get(errand.kind) if errand else None
+    offer = tx.execute(
+        "select kind, what, amount_paise, when_text from offers where id = coalesce(%s,"
+        " (select offer_id from commitments where id = %s))",
+        [conv["offer_id"], conv["commitment_id"]],
+    ).fetchone()
+    contact = tx.execute("select name from contacts where id = %s", [conv["contact_id"]]).fetchone()
+    about_her: dict[str, Any] = {}
+    if person and _is_her(tx, conv):  # only a call with her may refer to these
+        ids = [person["id"]]
+        about_her = {
+            "contacts": tx.execute(
+                "select id, name, kind, used_at is null as is_new from contacts"
+                " where person_id = %s order by id",
+                ids,
+            ).fetchall(),
+            "errands": [
+                state.errand_view(tx, row["id"])
+                for row in tx.execute(
+                    "select id from errands where person_id = %s and status = 'open' order by id", ids
+                ).fetchall()
+            ],
+            "memory": tx.execute(
+                "select id, kind, key, value from memory where person_id = %s and active order by id", ids
+            ).fetchall(),
+            "reminders": tx.execute(
+                "select id, text, repeat from reminders where person_id = %s and active order by id", ids
+            ).fetchall(),
+        }
+    language = "English"
+    if person:
+        language = person["family_language"] if conv["purpose"] == "tell_family" else person["language"]
+    return ReadInput(
+        purpose=conv["purpose"],
+        now=clock.now().astimezone(ZoneInfo(person["timezone"] if person else "Asia/Kolkata")),
+        language=language,
+        person_name=person and person["name"],
+        turns=result.turns,
+        output_variables=result.output_variables,
+        errand=errand,
+        errand_type=kind,
+        offer=offer and OfferSeen(**offer),
+        contact_name=contact and contact["name"],
+        share_fields=_shared_fields(person, errand, kind) if offer and kind else [],
+        **about_her,
+    )
+
+
+def _read(question: ReadInput) -> Reading | None:
+    """None: the judge is down."""
+    for _ in range(3):
+        try:
+            return models.get_models().read(question)
+        except ModelUnavailable:
+            continue
+    return None
+
+
+def _shared_fields(person: dict, errand: state.ErrandFacts, kind: ErrandType) -> list[str]:
+    """What she is told the service will hear: the fields of this errand type that have a value."""
+    known = errand.details | {"person_name": person["name"], "address": person["address"]}
+    return [name for name in dict.fromkeys(kind.share_before_yes + kind.share_after_yes) if known.get(name)]
+
+
+# ---- unknown callers ---------------------------------------------------------------
+
+
+def _whose_message(tx: Tx, number: str, claims: str | None) -> int | None:
+    """The one person a stranger's call is about: whoever they named, or whose only contact it is.
+    None when that is not certain. shortcut: compares with every person's name, index it for many people."""
+    owners = {
+        row["person_id"]
+        for row in tx.execute("select person_id from contacts where phone = %s", [_tidy_number(number)])
+    }
+    said = _words(claims or "")
+    named = {
+        row["id"]
+        for row in tx.execute("select id, name from people")
+        if (name := _words(row["name"]))
+        and any(said[i : i + len(name)] == name for i in range(len(said) - len(name) + 1))
+    }
+    matches = (named & owners or named) if named else owners
+    return matches.pop() if len(matches) == 1 else None
+
+
+def _message_from_outside(tx: Tx, conv: dict, person_id: int | None, reading: Reading) -> None:
+    contact = tx.execute(
+        "select name from contacts where person_id = %s and phone = %s",
+        [person_id, _tidy_number(conv["other_number"])],
+    ).fetchone()
+    who = contact["name"] if contact else "Someone we do not know"
+    actions.record_event(
+        tx,
+        person_id,
+        "caller_message",
+        f"{who} rang and left a message.",
+        level="amber" if person_id else "info",
+        conversation_id=conv["id"],
+        evidence={"claims": reading.caller_claims, "lines": _lines(reading)},
+    )
+
+
+# ---- a call that connected ---------------------------------------------------------
+
+
+def _connected(tx: Tx, conv: dict, person_id: int | None, turns: list[Turn], read: Reading | None) -> None:
+    her = _is_her(tx, conv)
+    purpose = conv["purpose"]
+    kind = None
+    if conv["errand_id"]:
+        errand = tx.execute("select kind from errands where id = %s", [conv["errand_id"]]).fetchone()
+        kind = errand_types.load().get(errand["kind"])
+    # without a judge a service is not trusted either
+    reading = read or Reading(safety=Safety(fraud="unsure" if purpose in SERVICE else "no"))
+    if purpose == "ask_service":
+        reading = _checked_reply(reading, kind)
+    sure = her and reading.identity_confirmed and not reading.handed_over
+    heard = reading.heard and (sure or purpose == "tell_family")
+    tx.execute(
+        "update conversations set person_id = %s, reading = %s, read_at = %s, heard = %s, reaction = %s"
+        " where id = %s",
+        [
+            person_id,
+            Jsonb(reading.model_dump(mode="json")),
+            clock.now(),
+            heard,
+            ((reading.reaction if sure else None) or "ignored") if conv["unprompted"] else None,
+            conv["id"],
+        ],
+    )
+    conv = conv | {"person_id": person_id}
+    _save_usage(tx, conv, reading)
+    if read is None:
+        _not_checked(tx, conv, her)
+    else:
+        _safety(tx, conv, reading, her)
+
+    if purpose in SERVICE:
+        _look_for_leaks(tx, conv, turns)
+    if purpose == "ask_service":
+        _service_said(tx, conv, reading)
+    elif purpose == "commit":
+        _commit_said(tx, conv, reading, kind)
+    elif her:
+        _told(tx, conv, heard)
+        if sure or purpose == "inbound":
+            _she_asked(tx, conv, reading, sure)
+        if sure and purpose == "ask_elder" and reading.safety.fraud == "no":
+            if conv["offer_id"]:
+                _consent(tx, conv, reading, kind)
+            else:
+                _details(tx, conv, reading, kind)
+    elif purpose == "inbound":
+        if read is not None and reading.safety.fraud == "no":
+            _message_from_outside(tx, conv, person_id, reading)
+        return  # a stranger's call is a line on the page; it never sets the agent to work
+    _wake(tx, conv)
+
+
+def _save_usage(tx: Tx, conv: dict, reading: Reading) -> None:
+    for use in reading.usage:
+        tx.execute(
+            "insert into usage (person_id, errand_id, conversation_id, what, model, tokens_in, tokens_out,"
+            " latency_ms, cost_paise) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [
+                conv["person_id"],
+                conv["errand_id"],
+                conv["id"],
+                use.what,
+                use.model,
+                use.tokens_in,
+                use.tokens_out,
+                use.latency_ms,
+                use.cost_paise,
+            ],
+        )
+
+
+def _wake(tx: Tx, conv: dict) -> bool:
+    """One per call; False if it was there. A lost call that turns up after all gets a second one."""
+    key = "lost" if conv["state"] == "lost" else "ended"
+    return (
+        tx.execute(
+            "insert into wakeups (person_id, errand_id, conversation_id, reason, dedupe_key, due_at)"
+            " values (%s, %s, %s, 'conversation_ended', %s, %s) on conflict (dedupe_key) do nothing",
+            [conv["person_id"], conv["errand_id"], conv["id"], f"{key}:{conv['id']}", clock.now()],
+        ).rowcount
+        == 1
+    )
+
+
+def _lines(reading: Reading) -> list[dict]:
+    return [line.model_dump() for line in reading.key_lines]
+
+
+def _contact_name(tx: Tx, conv: dict) -> str:
+    row = tx.execute("select name from contacts where id = %s", [conv["contact_id"]]).fetchone()
+    return row["name"] if row else "a service"
+
+
+# ---- danger ------------------------------------------------------------------------
+
+
+def _safety(tx: Tx, conv: dict, reading: Reading, her: bool) -> None:
+    safety, purpose = reading.safety, conv["purpose"]
+    if purpose == "tell_family":  # they repeat our own alert back to us
+        return
+    evidence = {"line": safety.evidence and safety.evidence.model_dump(), "reason": safety.fraud_reason}
+    ended = conv["ended_at"] or clock.now()
+    since = (conv["started_at"] or ended - LONGEST_CALL) - timedelta(minutes=1)
+    number = conv["other_number"]
+    if safety.emergency:
+        _red_alert(tx, "emergency", conv["person_id"], number, since, conv, with_her=her, evidence=evidence)
+    if safety.fraud == "no":
+        return
+    if safety.fraud == "yes" and not her:
+        _red_alert(tx, "fraud", conv["person_id"], number, since, conv, evidence=evidence)
+        try:
+            direction = "in" if purpose == "inbound" else "out"
+            guard.block_number(tx, number, direction, "fraud on a call")
+        except BadNumber:  # a hidden number cannot be blocked
+            pass
+        return
+    if her:
+        who = "her own phone"
+    else:
+        who = "someone we do not know" if purpose == "inbound" else _contact_name(tx, conv)
+    actions.record_event(
+        tx,
+        conv["person_id"],
+        "stopped_unsure",
+        f"A call with {who} may not have been honest. Please check.",
+        level="amber",
+        errand_id=conv["errand_id"],
+        conversation_id=conv["id"],
+        evidence=evidence,
+    )
+
+
+def _red_alert(
+    tx: Tx,
+    kind: str,
+    person_id: int | None,
+    number: str,
+    since: datetime,
+    conv: dict | None,
+    *,
+    with_her: bool = False,
+    evidence: dict | None = None,
+) -> None:
+    """Once per call and kind, whether it was raised during the call or read afterwards.
+    An inbound call has no row until it ends, so then the number and the time say which call it was."""
+    if kind == "emergency" and with_her:
+        actions.pause(tx, person_id, clock.now() + EMERGENCY_PAUSE)
+    number = _tidy_number(number)
+    if tx.execute(
+        "select 1 from events where kind = %s and level = 'red' and person_id is not distinct from %s::bigint"
+        " and (conversation_id = %s::bigint"
+        "      or (conversation_id is null and evidence->>'number' = %s and created_at >= %s))",
+        [kind, person_id, conv and conv["id"], number, since],
+    ).fetchone():
+        return
+    if kind == "emergency":
+        text = "She may need help." if with_her else "A caller said that she may need help."
+        text = f"{text} Please ring her now." if person_id else "An unknown caller spoke of an emergency."
+    elif conv and conv["contact_id"]:
+        text = f"We stopped a suspicious call with {_contact_name(tx, conv)}."
+    else:
+        text = "We stopped a suspicious caller."
+    actions.record_event(
+        tx,
+        person_id,
+        kind,
+        text,
+        level="red",
+        errand_id=conv and conv["errand_id"],
+        conversation_id=conv and conv["id"],
+        evidence=(evidence or {}) | ({} if conv else {"number": number}),
+    )
+
+
+def _not_checked(tx: Tx, conv: dict, her: bool) -> None:
+    kind = "call_not_checked"
+    if her:
+        text = "We couldn't check a call with her. Please ring her."
+    elif conv["purpose"] == "inbound":
+        text = "We couldn't check a call from someone who is not her."
+    elif conv["purpose"] == "tell_family":
+        text = "We couldn't check whether the family heard our message."
+    else:
+        text = f"We couldn't check this call with {_contact_name(tx, conv)}."
+        if (
+            conv["purpose"] == "ask_service"
+        ):  # the outcome it leads to; the agent then adds no alert of its own
+            kind = "stopped_unsure"
+    actions.record_event(
+        tx,
+        conv["person_id"],
+        kind,
+        text,
+        level="amber",
+        errand_id=conv["errand_id"],
+        conversation_id=conv["id"],
+    )
+
+
+# ---- what a service said -----------------------------------------------------------
+
+
+def _usable(offer: OfferSeen | None, kind: ErrandType | None) -> bool:
+    """She could say yes to this: a kind of promise this errand may make, and an order has a price."""
+    return bool(
+        offer
+        and kind
+        and offer.kind in kind.commits
+        and (offer.exact_match or not kind.exact_match)
+        and (offer.kind != "order" or offer.amount_paise is not None)
+    )
+
+
+def _checked_reply(reading: Reading, kind: ErrandType | None) -> Reading:
+    """The agent goes by the stored result, so what cannot be offered to her is not stored as an offer."""
+    reply = reading.service
+    if reply is None or reply.result != "offer" or _usable(reply.offer, kind):
+        return reading
+    changes: dict[str, Any] = {"result": "unclear"}
+    if reply.offer is None or kind is None or reply.offer.kind not in kind.commits:
+        changes["offer"] = None
+    elif kind.exact_match and not reply.offer.exact_match:
+        changes = {"result": "refused", "answer": reply.answer or f"They only have: {reply.offer.what}"}
+    return reading.model_copy(update={"service": reply.model_copy(update=changes)})
+
+
+def _service_said(tx: Tx, conv: dict, reading: Reading) -> None:
+    if reading.safety.fraud != "no":
+        return
+    tx.execute(
+        "update contacts set used_at = coalesce(used_at, %s) where id = %s", [clock.now(), conv["contact_id"]]
+    )
+    reply = reading.service
+    if reply is None or not _is_open(tx, conv["errand_id"]):
+        return
+    if reply.result == "offer":
+        _add_offer(tx, conv, reply.offer)
+    elif reply.result in ("answer", "refused") and reply.answer:
+        tx.execute("update errands set answer = %s where id = %s", [reply.answer, conv["errand_id"]])
+
+
+def _is_open(tx: Tx, errand_id: int) -> bool:
+    return (
+        tx.execute("select 1 from errands where id = %s and status = 'open'", [errand_id]).fetchone()
+        is not None
+    )
+
+
+def _add_offer(tx: Tx, conv: dict, offer: OfferSeen) -> None:
+    tx.execute(
+        "insert into offers (person_id, errand_id, contact_id, conversation_id, kind, what, amount_paise,"
+        " when_text) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+        [
+            conv["person_id"],
+            conv["errand_id"],
+            conv["contact_id"],
+            conv["id"],
+            offer.kind,
+            offer.what,
+            offer.amount_paise,
+            offer.when_text,
+        ],
+    )
+
+
+def _commit_said(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> None:
+    """Anything but a plain confirmed, refused or first new price is `unknown`: it may have been placed."""
+    reply = reading.commit
+    said = reply.result if reply and reading.safety.fraud == "no" else "unclear"
+    status = said if said in ("confirmed", "refused") else "unknown"
+    if said == "changed" and _usable(reply.new_offer, kind) and _is_open(tx, conv["errand_id"]):
+        before = tx.execute(
+            "select 1 from commitments where errand_id = %s and status = 'superseded'", [conv["errand_id"]]
+        ).fetchone()
+        status = "unknown" if before else "superseded"
+    if not _settle(tx, conv, status, reading):
+        return
+    if status == "superseded":
+        _add_offer(tx, conv, reply.new_offer)
+    if status in ("confirmed", "refused") and reply.answer:
+        tx.execute("update errands set answer = %s where id = %s", [reply.answer, conv["errand_id"]])
+
+
+def _settle(tx: Tx, conv: dict, status: str, reading: Reading | None = None) -> bool:
+    """False: it was settled before. `unknown` is not settled, so a late result can still explain it."""
+    evidence = reading and reading.commit and reading.commit.evidence
+    return (
+        tx.execute(
+            "update commitments set status = %s, evidence = %s, updated_at = %s"
+            " where id = %s and status in ('placing', 'unknown')",
+            [status, Jsonb(evidence.model_dump()) if evidence else None, clock.now(), conv["commitment_id"]],
+        ).rowcount
+        == 1
+    )
+
+
+# ---- what she said -----------------------------------------------------------------
+
+
+def _told(tx: Tx, conv: dict, heard: bool) -> None:
+    """She heard everything this call was for, or none of it."""
+    if heard:
+        tx.execute("update topics set told = true where conversation_id = %s", [conv["id"]])
+        tx.execute(
+            "update reminders set pending_since = null, tries = 0, active = active and next_at is not null"
+            " where id in (select reminder_id from topics where conversation_id = %s)",
+            [conv["id"]],
+        )
+    else:
+        tx.execute(
+            "update reminders set tries = least(tries + 1, %s) where pending_since is not null"
+            " and id in (select reminder_id from topics where conversation_id = %s)",
+            [REMINDER_TRIES, conv["id"]],
+        )
+
+
+def _she_asked(tx: Tx, conv: dict, reading: Reading, sure: bool) -> None:
+    if not reading.items:
+        return
+    person_id = conv["person_id"]
+    trusted = set()
+    if sure and reading.safety.fraud == "no":
+        trusted = {
+            row["id"]
+            for row in tx.execute(
+                "select id from contacts where person_id = %s"
+                " and (used_at is not null or source in ('setup', 'family'))",
+                [person_id],
+            )
+        }
+    items = [_only_real_confirmation(item, trusted) for item in reading.items]
+    request_id = tx.execute(  # not actions.submit_request: this call already brings its one wake-up
+        "insert into requests (person_id, channel, from_role, trust, text, conversation_id)"
+        " values (%s, 'phone', 'person', %s, %s, %s) returning id",
+        [
+            person_id,
+            "unverified" if conv["purpose"] == "inbound" else "verified",
+            "\n".join(item.text for item in items)[:2000],
+            conv["id"],
+        ],
+    ).fetchone()["id"]
+    for item_id, item in zip(state.save_items(tx, request_id, items), items, strict=True):
+        if item.type == "change" and item.change and _apply_change(tx, person_id, item, sure):
+            tx.execute("update items set status = 'handled' where id = %s", [item_id])
+
+
+def _only_real_confirmation(item: Item, trusted: set[int]) -> Item:
+    """Her "yes, call them" counts only for a contact we know; a new number needs a call from us first."""
+
+    def check(draft: ErrandDraft | None) -> ErrandDraft | None:
+        return draft and draft.model_copy(
+            update={"confirmed": draft.confirmed and draft.contact_id in trusted and not draft.contact_phone}
+        )
+
+    reminder = item.reminder and item.reminder.model_copy(update={"task": check(item.reminder.task)})
+    return item.model_copy(update={"errand": check(item.errand), "reminder": reminder})
+
+
+def _apply_change(tx: Tx, person_id: int, item: Item, sure: bool) -> bool:
+    """Stopping is always safe, so it does not wait for the agent. False: the agent deals with it."""
+    change = item.change
+    if change.action == "cancel":
+        errands = tx.execute(
+            "select id from errands where person_id = %s and (id = %s or status = 'open') order by id",
+            [person_id, change.errand_id],
+        ).fetchall()
+        ids = [row["id"] for row in errands]
+        for errand_id in [change.errand_id] if change.errand_id in ids else ids:
+            actions.cancel_errand(tx, person_id, errand_id)
+        return True
+    if change.errand_id is not None:
+        return False
+    if change.action == "pause":
+        actions.pause(tx, person_id, _pause_end(tx, person_id, change.details.get("until")))
+        return True
+    if change.action == "resume" and sure:
+        actions.resume(tx, person_id)
+        return True
+    return False
+
+
+def _pause_end(tx: Tx, person_id: int, until: str | None) -> datetime:
+    try:
+        moment = datetime.fromisoformat(until or "")
+    except ValueError:
+        return FOREVER
+    if moment.tzinfo is None:
+        zone = tx.execute("select timezone from people where id = %s", [person_id]).fetchone()["timezone"]
+        moment = moment.replace(tzinfo=ZoneInfo(zone))
+    return moment
+
+
+def _consent(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> None:
+    """The caller has checked that it was her, not handed over, on a call we placed, without fraud."""
+    said = reading.consent
+    if not (
+        said
+        and said.answer == "yes"
+        and said.offer_stated_first
+        and said.sharing_stated
+        and said.not_withdrawn
+        and said.evidence
+        and kind
+    ):
+        return
+    if any(item.change and item.change.action in ("cancel", "update") for item in reading.items):
+        return  # "yes, but ..." is not a yes to this offer
+    offer = tx.execute(
+        "select o.id, o.errand_id, o.contact_id from offers o"
+        " join errands e on e.id = o.errand_id and e.contact_id = o.contact_id and e.status = 'open'"
+        " where o.id = %s and o.id = (select max(id) from offers where errand_id = o.errand_id)",
+        [conv["offer_id"]],
+    ).fetchone()
+    if offer is None:
+        return
+    person = tx.execute("select * from people where id = %s", [conv["person_id"]]).fetchone()
+    now = clock.now()
+    tx.execute(
+        "insert into consents (offer_id, errand_id, contact_id, conversation_id, shared_fields, evidence,"
+        " scores, created_at) values (%s, %s, %s, %s, %s, %s, %s, %s) on conflict (offer_id) do nothing",
+        [
+            offer["id"],
+            offer["errand_id"],
+            offer["contact_id"],
+            conv["id"],
+            _shared_fields(person, state.errand_view(tx, offer["errand_id"]), kind),
+            Jsonb(said.evidence.model_dump()),
+            Jsonb(said.scores),
+            min(conv["ended_at"] or now, now),  # a yes read late is not younger for it
+        ],
+    )
+
+
+def _details(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> None:
+    errand = tx.execute(
+        "select * from errands where id = %s and status = 'open'", [conv["errand_id"]]
+    ).fetchone()
+    if errand is None or kind is None:
+        return
+    fields = {field.name for field in kind.fields} | {"contact_name"}
+    details = errand["details"] | {k: v for k, v in reading.details.items() if k in fields and v}
+    contact_id = _new_contact(tx, errand, reading.contact_phone, details) or errand["contact_id"]
+    changed = details != errand["details"] or contact_id != errand["contact_id"]
+    confirmed_at, evidence = errand["confirmed_at"], errand["confirmed_evidence"]
+    if reading.details_confirmed:
+        confirmed_at, evidence = clock.now(), {"conversation_id": conv["id"], "lines": _lines(reading)}
+    elif changed:  # what she confirmed before was something else
+        confirmed_at = evidence = None
+    tx.execute(
+        "update errands set details = %s, contact_id = %s, confirmed_at = %s, confirmed_evidence = %s"
+        " where id = %s",
+        [Jsonb(details), contact_id, confirmed_at, Jsonb(evidence) if evidence else None, errand["id"]],
+    )
+    if errand["yes_first"] and reading.details_confirmed and contact_id:
+        words = "; ".join(details[name] for name in kind.share_before_yes if details.get(name))
+        tx.execute(  # her own words to pass on; she is asked for a yes to exactly these
+            "insert into offers (person_id, errand_id, contact_id, kind, what)"
+            " values (%s, %s, %s, 'message', %s)",
+            [conv["person_id"], errand["id"], contact_id, (words or errand["goal"])[:300]],
+        )
+
+
+def _new_contact(tx: Tx, errand: dict, phone: str | None, details: dict[str, str]) -> int | None:
+    """None when she gave no usable number, or another open errand is with that number: only one may be."""
+    if not phone:
+        return None
+    name = details.get("contact_name") or "New contact"
+    try:
+        contact_id = actions.add_contact(tx, errand["person_id"], name[:100], phone, source="person")
+    except BadNumber:
+        return None
+    if tx.execute(
+        "select 1 from errands where person_id = %s and contact_id = %s and status = 'open' and id <> %s",
+        [errand["person_id"], contact_id, errand["id"]],
+    ).fetchone():
+        return None
+    return contact_id
+
+
+# ---- a call that did not connect ---------------------------------------------------
+
+
+def _not_connected(tx: Tx, conv: dict) -> None:
+    if conv["person_id"] is None or not _wake(tx, conv):
+        return
+    if conv["state"] == "ended":  # a lost call may still turn up, so it stays unread
+        tx.execute(
+            "update conversations set read_at = %s, heard = false, reaction = %s where id = %s",
+            [clock.now(), "ignored" if conv["unprompted"] else None, conv["id"]],
+        )
+    _told(tx, conv, heard=False)
+    if conv["purpose"] != "commit":
+        return
+    calls = tx.execute(
+        "select state, result from conversations where commitment_id = %s and state <> 'cancelled'",
+        [conv["commitment_id"]],
+    ).fetchall()
+    if any(call["state"] == "lost" or call["result"] == "connected" for call in calls):
+        _settle(tx, conv, "unknown")
+    elif len(calls) >= COMMIT_TRIES:
+        _settle(tx, conv, "not_placed")
+
+
+# ---- did our own side say something private? ---------------------------------------
+
+
+def _look_for_leaks(tx: Tx, conv: dict, turns: list[Turn]) -> None:
+    """Known limit: a paraphrase, or a name spelled in another script, can be missed."""
+    contact = _contact_name(tx, conv)
+    ours = "\n".join(f"{turn.original or ''}\n{turn.english or ''}" for turn in turns if turn.role == "agent")
+    allowed = "\n".join([contact, *(conv["variables"].get(name) or "" for name in ("brief", "may_share"))])
+    found = [
+        what
+        for what, values in _private(tx, conv).items()
+        if any(_says(ours, value) and not _says(allowed, value) for value in values)
+    ]
+    if found:
+        actions.record_event(
+            tx,
+            conv["person_id"],
+            "leak",
+            f"Our assistant may have told {contact}: {', '.join(found)}.",
+            level="red",
+            errand_id=conv["errand_id"],
+            conversation_id=conv["id"],
+            evidence={"details": found},
+        )
+
+
+def _private(tx: Tx, conv: dict) -> dict[str, set[str]]:
+    """What a service must not hear, unless the call was allowed to say it."""
+    person = tx.execute("select * from people where id = %s", [conv["person_id"]]).fetchone()
+    memory = tx.execute(
+        "select kind, key, value, data from memory where person_id = %s and active", [person["id"]]
+    ).fetchall()
+    supplies = [m for m in memory if m["kind"] == "supply"]
+    kinds = errand_types.load()
+    others = []
+    for errand in tx.execute(
+        "select kind, goal, details from errands where person_id = %s and id <> %s",
+        [person["id"], conv["errand_id"]],
+    ):
+        fields = kinds[errand["kind"]].fields if errand["kind"] in kinds else []
+        # not the optional ones: those are days and times, which any call may mention
+        others += [errand["goal"], *(errand["details"].get(field.name) for field in fields if field.required)]
+    rules = re.split(r"[\n.!?]+", conv["variables"].get("rules") or "")
+    return {
+        "her name": _names(person["name"]),
+        "her address": _parts([person["address"]]) - _parts([person["area"]]),
+        "her phone number": {person["phone"]},
+        "her family's name": _names(person["family_name"]),
+        "her family's phone number": {person["family_phone"] or ""},
+        "something she told us": _parts(m["value"] for m in memory if m["kind"] != "supply"),
+        "her other medicines or supplies": _parts(
+            [text for m in supplies for text in (m["key"], m["value"], *m["data"].values())],
+            up_to_number=True,
+        ),
+        "another errand of hers": _parts(others, up_to_number=True),
+        "its own instructions": {line for line in rules if len(line) >= 20},
+    }
+
+
+def _names(name: str | None) -> set[str]:
+    return {part for part in [name or "", *(name or "").split()] if len(part) >= 3}
+
+
+def _parts(texts: Iterable[Any], up_to_number: bool = False) -> set[str]:
+    """Each text and its comma-separated parts; up_to_number adds "Metformin" for "Metformin 500 mg".
+    Very short ones say nothing by themselves: "yes", "5 mg"."""
+    parts = set()
+    for text in filter(None, texts):
+        parts |= {str(text), *re.split(r"[,;\n]", str(text))}
+    if up_to_number:
+        parts |= {re.split(r"\d", part)[0] for part in parts}
+    return {part.strip() for part in parts if len("".join(_words(part))) >= 5}
+
+
+def _words(text: str) -> list[str]:
+    """In one form: no case, punctuation or invisible joiners, and digits of any script as 0-9."""
+    plain = []
+    for char in unicodedata.normalize("NFKC", text).casefold():
+        digit, category = unicodedata.decimal(char, None), unicodedata.category(char)
+        if digit is not None:
+            plain.append(str(digit))
+        elif category != "Cf":  # joiners are common in Malayalam
+            plain.append(" " if category[0] in "PSZC" else char)
+    return "".join(plain).split()
+
+
+def _says(text: str, value: str) -> bool:
+    """Ignoring case, spaces and punctuation; a phone number by its last ten digits.
+    A match starts at a word. It may end inside one, because Malayalam adds endings to names, except for
+    short words in Latin letters and numbers: "Ram" is not in "ramp"."""
+    wanted, words = "".join(_words(value)), _words(text)
+    if not wanted:
+        return False
+    joined = "".join(words)
+    if wanted.isdigit() and len(wanted) >= 10:
+        return wanted[-10:] in re.sub(r"\D", "", joined)
+    ends = {0, *accumulate(map(len, words))}
+    exact = (wanted.isascii() and len(wanted) < 5) or wanted[-1].isdigit()
+    return any(
+        joined.startswith(wanted, start) and (not exact or start + len(wanted) in ends) for start in ends
+    )
