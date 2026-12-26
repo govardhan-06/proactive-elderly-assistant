@@ -31,7 +31,7 @@
 {% if try_it %}<p class="said">{% if hello == "now" %}All set. {{ for_people }} is ringing them now to say hello. {% elif hello %}All set. {{ for_people }} rings them after {{ hello }} to say hello. {% endif %}{% if our_number() %}{{ "Then ring" if hello else "Ring" }} <b>{{ our_number() }}</b> from their phone ({{ phone | mask }}) to try it.{% endif %}</p>{% endif %}
 <article>
 <h2 class="big">Nothing in progress</h2>
-{% if last %}<p class="soft">Last request: {{ last.goal | hide_numbers }}. <b data-news>{{ last.status.line | hide_numbers }}</b></p>{% endif %}
+{% if last %}<p class="soft">Last request: {{ last.goal | hide_numbers }}. <b data-news>{{ last.status.line | hide_numbers }}</b></p>{{ parts.stars(last, csrf, "/") }}{% endif %}
 </article>
 {% endfor %}
 

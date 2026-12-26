@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from app import actions, clock, db, errand_types, guard, models, schedules, state
+from app import actions, clock, db, errand_types, guard, models, providers, schedules, state
 from app.contracts import (
     ConversationResult,
     ErrandType,
@@ -43,6 +43,11 @@ def handle_result(conversation_id: int, result: ConversationResult) -> None:
         if conv["state"] not in ("ended", "lost"):
             raise ValueError(f"conversation {conversation_id} is still {conv['state']}")
         if conv["read_at"]:
+            return
+        if conv["purpose"] == "hello":  # nothing in it to read, and nobody's errand waits for it
+            tx.execute("update conversations set read_at = %s where id = %s", [clock.now(), conversation_id])
+            if conv["state"] == "ended" and conv["result"] == "connected":
+                providers.greeted(tx, conv)
             return
         connected = conv["state"] == "ended" and conv["result"] == "connected"
         question = _read_input(tx, conv, result) if connected else None
@@ -75,7 +80,10 @@ def handle_alert(inbox_id: int) -> None:
             "select * from conversations where ref::text = %s or interaction_id = %s",
             [payload.get("ref") or None, payload.get("interaction_id") or None],
         ).fetchone()
-        if conv and conv["purpose"] == "tell_family":  # they repeat our own alert back to us
+        if conv and conv["purpose"] in (
+            "tell_family",
+            "hello",
+        ):  # nobody in danger
             return
         if conv is None:  # a call to us has no row until it ends
             number = payload.get("number") or ""
@@ -137,11 +145,7 @@ def _read_input(tx: Tx, conv: dict, result: ConversationResult) -> ReadInput:
     if person and _is_her(tx, conv):  # only a call with her may refer to these
         ids = [person["id"]]
         about_her = {
-            "contacts": tx.execute(
-                "select id, name, kind, used_at is null as is_new from contacts"
-                " where person_id = %s order by id",
-                ids,
-            ).fetchall(),
+            "contacts": providers.contacts_to_use(tx, person["id"]),
             "errands": [
                 state.errand_view(tx, row["id"])
                 for row in tx.execute(
@@ -337,9 +341,13 @@ def _safety(tx: Tx, conv: dict, reading: Reading, her: bool) -> None:
         return
     if safety.fraud == "yes" and not her:
         _red_alert(tx, "fraud", conv, since, her, evidence)
+        report_id = None
+        if purpose in SERVICE:
+            why = safety.fraud_reason or "We stopped a call with them as a scam."
+            report_id = providers.report(tx, conv["person_id"], conv["contact_id"], why, automatic=True)
         try:
             direction = "in" if purpose == "inbound" else "out"
-            guard.block_number(tx, conv["other_number"], direction, "fraud on a call")
+            guard.block_number(tx, conv["other_number"], direction, "fraud on a call", report_id)
         except BadNumber:  # a hidden number cannot be blocked
             pass
         return

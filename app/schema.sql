@@ -24,6 +24,9 @@ create table providers (  -- shops and workers who signed up; their phone is als
   areas text not null check (length(areas) <= 300),  -- towns or localities, with commas
   hours text not null default '' check (length(hours) <= 100),
   is_open boolean not null default true,  -- takes requests now
+  greeted_at timestamptz,  -- answered our hello call; null: gets no requests yet
+  blocked_at timestamptz,  -- by our team, for everybody
+  past_phones text[] not null default '{}',  -- numbers they had before this one
   password_hash text not null,
   created_at timestamptz not null default now()
 );
@@ -43,6 +46,7 @@ create table contacts (
 create table blocked_numbers (
   phone text not null, direction text not null check (direction in ('in','out')),
   reason text not null, created_at timestamptz not null default now(),
+  report_id bigint,  -- the report that brought it, which can also take it back
   primary key (phone, direction)
 );
 create table memory (
@@ -100,6 +104,7 @@ create table errands (
   status text not null default 'open' check (status in ('open','closed')),
   outcome text check (outcome in ('done','answered','declined','not_approved','unreachable','refused','unclear','unknown','fraud','stopped_unsure','cancelled','needs_family','not_allowed')),
   answer text,
+  stars smallint check (stars between 1 and 5),  -- what the family gave the provider for it
   created_at timestamptz not null default now(), closed_at timestamptz,
   check (status = 'open' or (outcome is not null and closed_at is not null)),
   unique (id, person_id),
@@ -120,7 +125,8 @@ create table conversations (  -- one phone call today; one chat session on a lat
   person_id bigint references people,  -- null: unknown caller
   errand_id bigint, contact_id bigint, commitment_id bigint,
   item_id bigint, event_id bigint,  -- tell_family: her message, or a red alert
-  purpose text not null check (purpose in ('inbound','ask_service','commit','ask_elder','tell_elder','tell_family')),
+  purpose text not null check (purpose in ('inbound','ask_service','commit','ask_elder','tell_elder','tell_family','hello')),
+  hello_to bigint references providers,  -- hello: a provider who has just joined; it has no person
   other_number text not null,
   try int not null default 1,
   state text not null check (state in ('queued','starting','active','ended','lost','cancelled')),
@@ -140,7 +146,8 @@ create table conversations (  -- one phone call today; one chat session on a lat
   check (purpose not in ('ask_service','commit') or (contact_id is not null and errand_id is not null)),
   check (purpose <> 'ask_elder' or errand_id is not null),
   check (num_nonnulls(item_id, event_id) = (case when purpose = 'tell_family' then 1 else 0 end)),
-  check (purpose = 'inbound' or person_id is not null),
+  check ((purpose = 'hello') = (hello_to is not null)),
+  check (purpose in ('inbound', 'hello') or person_id is not null),
   check (state <> 'ended' or result is not null),
   unique (id, person_id),
   foreign key (errand_id, person_id) references errands (id, person_id),
@@ -149,7 +156,8 @@ create table conversations (  -- one phone call today; one chat session on a lat
 create unique index conversations_try on conversations (errand_id, purpose, try) where errand_id is not null and purpose <> 'inbound';
 create unique index conversations_alert_try on conversations (event_id, try) where event_id is not null;
 create unique index conversations_message_try on conversations (item_id, try) where item_id is not null;
-create unique index conversations_one_active_out on conversations (other_number) where purpose <> 'inbound' and state in ('queued','starting','active');
+create unique index conversations_one_active_out on conversations (other_number) where purpose <> 'inbound' and state in ('queued','starting','active') and (purpose <> 'hello' or state <> 'queued');  -- a waiting hello is in nobody's way
+create unique index conversations_one_hello on conversations (other_number) where purpose = 'hello' and state in ('queued','starting','active');
 alter table memory add foreign key (source_conversation_id, person_id) references conversations (id, person_id);
 create table requests (  -- one normalised thing somebody said or typed, whatever the channel
   id bigint generated always as identity primary key,
@@ -217,6 +225,19 @@ end $$;
 create trigger commitments_asked before insert on commitments for each row execute function commitment_needs_their_word();
 create unique index commitments_one_live on commitments (errand_id) where status in ('placing','confirmed','unknown');
 alter table conversations add foreign key (commitment_id, errand_id, contact_id) references commitments (id, errand_id, contact_id);
+create table reports (  -- a problem with a provider: that person never gets them again, and our team looks into it
+  id bigint generated always as identity primary key,
+  person_id bigint not null references people, provider_id bigint not null references providers,
+  errand_id bigint,
+  phone text not null,  -- the number it is about, whoever has it later
+  text text not null check (length(text) <= 1000),
+  automatic boolean not null default false,  -- a call we stopped as a scam, not something the family wrote
+  created_at timestamptz not null default now(),
+  closed_at timestamptz,
+  cleared boolean not null default false,  -- closed as no problem: that person may get them again
+  foreign key (errand_id, person_id) references errands (id, person_id)
+);
+alter table blocked_numbers add foreign key (report_id) references reports;
 create table wakeups (
   id bigint generated always as identity primary key,
   person_id bigint not null references people,

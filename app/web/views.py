@@ -1,6 +1,6 @@
 """What each page shows, read for one person. Every query is limited to her person_id."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -94,8 +94,12 @@ def _first_steps(v: Viewer) -> dict[str, Any]:
     )[0]
     opens, closes = settings.call_window
     if row["hello"]:
-        row["hello"] = "now" if opens <= v.now.time() < closes else f"{opens:%-I:%M %p}".lower()
+        row["hello"] = "now" if opens <= v.now.time() < closes else _hour(opens)
     return row | {"phone": v.person["phone"]}
+
+
+def _hour(at: time) -> str:
+    return f"{at:%-I:%M %p}".lower()
 
 
 def looked_after(v: Viewer) -> list[dict]:
@@ -138,8 +142,11 @@ def plans_page(v: Viewer) -> dict[str, Any]:
 
 def places_page(v: Viewer) -> dict[str, Any]:
     contacts = v.rows(
-        "select name, kind, phone, used_at, provider_id, (select count(*) from errands e"
+        "select c.id, name, kind, phone, used_at, c.provider_id, s.average, s.ratings,"
+        f" {providers.STOPPED} as stopped, coalesce({providers.OWN_STARS}, 5) <= {providers.LOW} as low,"
+        " (select count(*) from errands e"
         " where e.contact_id = c.id and e.outcome in ('done', 'answered')) as times from contacts c"
+        f" left join {providers.RATINGS} s on s.provider_id = c.provider_id"
         " where person_id = %s order by used_at desc nulls last, lower(name), id",
         v.id,
     )
@@ -195,6 +202,8 @@ def errand_card(v: Viewer, errand_id: int) -> dict[str, Any]:
         "is_open": e.status == "open",
         "can_cancel": e.status == "open" and e.outcome is None,
         "why": extra["why"],
+        "stars": extra["stars"],
+        "can_rate": e.outcome == "done" and extra["provider_id"] is not None,
         "timeline": _timeline(v, errand_id, extra),
         "calls": _calls(v, errand_id),
     }
@@ -202,9 +211,11 @@ def errand_card(v: Viewer, errand_id: int) -> dict[str, Any]:
 
 def _around(v: Viewer, errand_id: int) -> tuple[Around, dict]:
     row = v.rows(
-        "select e.started_by, e.item_id, e.memory_id, e.memory_due_on, m.key as supply, r.text as reminder,"
+        "select e.started_by, e.stars, c.provider_id, e.item_id, e.memory_id, e.memory_due_on,"
+        " m.key as supply, r.text as reminder,"
         " w.goal as waits_for, n.id as new_id, i.data as item, q.from_role, q.channel, q.text as asked,"
         " q.created_at as asked_at from errands e left join memory m on m.id = e.memory_id"
+        " left join contacts c on c.id = e.contact_id"
         " left join reminders r on r.id = e.reminder_id left join items i on i.id = e.item_id"
         " left join requests q on q.id = i.request_id"
         " left join errands w on w.id = e.after_errand_id and w.outcome is null"
@@ -497,7 +508,11 @@ def stopped_line(tx: Tx, now: datetime) -> str | None:
 
 # ---- for a provider, who sees only what it was rung about
 def provider_page(tx: Tx, provider_id: int) -> dict[str, Any]:
-    provider = tx.execute("select * from providers where id = %s", [provider_id]).fetchone()
+    provider = tx.execute(
+        f"select v.*, s.average, s.ratings from providers v left join {providers.RATINGS} s"
+        " on s.provider_id = v.id where v.id = %s",
+        [provider_id],
+    ).fetchone()
     now = clock.now().astimezone(OPERATOR_TIME)
     rows = tx.execute(
         "select e.kind, e.details, e.outcome, p.name, p.address, p.area, m.status, m.kind as placed_as,"
@@ -510,7 +525,32 @@ def provider_page(tx: Tx, provider_id: int) -> dict[str, Any]:
         [provider_id],
     ).fetchall()
     requests = [_provider_request(row, now) for row in rows]
-    return {"provider": provider, "requests": requests, "updated": words.clock_time(now)}
+    waiting = None if provider["greeted_at"] else _hello_line(tx, provider_id, now)
+    return {
+        "provider": provider,
+        "waiting": waiting,
+        "requests": requests,
+        "updated": words.clock_time(now),
+    }
+
+
+def _hello_line(tx: Tx, provider_id: int, now: datetime) -> tuple[str, bool]:
+    """What a new provider is waiting for, and whether they can ask to be rung now."""
+    call = tx.execute(
+        "select state from conversations where hello_to = %s order by id desc limit 1", [provider_id]
+    ).fetchone()
+    who = words.FOR_SERVICES
+    if call is None:
+        return f"{who} has not rung you yet to say hello. Requests start once you answer.", True
+    if call["state"] not in ("queued", "starting", "active"):
+        return (
+            f"{who} rang to say hello and could not reach you. Requests start once you answer.",
+            True,
+        )
+    opens, closes = settings.call_window
+    if call["state"] == "queued" and not opens <= now.time() < closes:
+        return f"{who} rings you after {_hour(opens)} to say hello. Requests start once you answer.", False
+    return f"{who} is ringing you now to say hello. Requests start once you answer.", False
 
 
 def _provider_request(row: dict, now: datetime) -> dict[str, Any]:
@@ -528,6 +568,16 @@ def _provider_request(row: dict, now: datetime) -> dict[str, Any]:
         "placed": placed,
         "at": when(row["at"].astimezone(OPERATOR_TIME), now),
     }
+
+
+def provider_contact(v: Viewer, contact_id: int) -> dict | None:
+    """A contact of this person that signed up with us, and so can be reported."""
+    found = v.rows(
+        "select id, name from contacts where id = %s and person_id = %s and provider_id is not null",
+        contact_id,
+        v.id,
+    )
+    return found[0] if found else None
 
 
 # ---- for the operator, who sees everyone
@@ -560,5 +610,22 @@ def operator_page(tx: Tx) -> dict[str, Any]:
         "select v.*, (select count(*) from errands e join contacts c on c.id = e.contact_id"
         " where c.provider_id = v.id) as requests from providers v order by id"
     ).fetchall()
-    signed_up = {"people": people, "services": services}
+    signed_up = {"people": people, "services": services, "reports": _open_reports(tx, now)}
     return signed_up | {"decisions": decisions, "unmatched": unmatched, "stopped": stopped_line(tx, now)}
+
+
+def _open_reports(tx: Tx, now: datetime) -> list[dict]:
+    """What the team has to look at, oldest first, each with the request it is about and its calls."""
+    rows = tx.execute(
+        "select r.*, p.name as person, v.name as provider, v.phone, s.average, s.ratings,"
+        " (select count(*) from reports o where o.provider_id = r.provider_id and o.id <> r.id) as others"
+        " from reports r join people p on p.id = r.person_id join providers v on v.id = r.provider_id"
+        f" left join {providers.RATINGS} s on s.provider_id = r.provider_id"
+        " where r.closed_at is null order by r.id"
+    ).fetchall()
+    for row in rows:
+        row["at"] = when(row["created_at"].astimezone(OPERATOR_TIME), now)
+        viewer = Viewer(tx, row["person_id"])
+        row["card"] = errand_card(viewer, row["errand_id"]) if row["errand_id"] else None
+        row["lang"], row["when"] = viewer.lang, viewer.when
+    return rows

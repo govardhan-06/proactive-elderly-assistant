@@ -46,6 +46,16 @@
 {% endif %}
 {% endmacro %}
 
+{% macro rating(it) %}{% if it.ratings %}<span class="rating">★ {{ "%.1f" | format(it.average) }} from {{ it.ratings }} rating{{ "" if it.ratings == 1 else "s" }}</span>{% endif %}{% endmacro %}
+
+{% macro stars(card, csrf, back) %}
+{% if card.can_rate %}<form class="stars" method="post" action="/errands/{{ card.id }}/stars">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
+<span class="soft">How was {{ card.who | hide_numbers }}?</span>
+{% for n in range(1, 6) %}<button name="stars" value="{{ n }}" id="stars-{{ card.id }}-{{ n }}" aria-label="{{ n }} star{{ "" if n == 1 else "s" }}" aria-pressed="{{ "true" if card.stars == n else "false" }}">{{ "★" if (card.stars or 0) >= n else "☆" }}</button>{% endfor %}
+</form>{% endif %}
+{% endmacro %}
+
 {% macro cancel(path, csrf, label, key, ask) %}
 <form method="post" action="{{ path }}"{% if ask %} data-confirm="{{ ask }}"{% endif %}>
 <input type="hidden" name="csrf" value="{{ csrf }}">

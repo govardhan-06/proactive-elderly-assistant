@@ -147,8 +147,9 @@ def open_errand(
     contact_id = _known_contact(state, draft)
     if contact_id is None and draft.contact_phone:
         contact_id = _add_contact(tx, state, draft, started_by)
-    if contact_id is None and memory and not _busy(state, memory["contact_id"]):
-        contact_id = memory["contact_id"]
+    place = memory and memory["contact_id"]
+    if contact_id is None and place in [c["id"] for c in state.contacts] and not _busy(state, place):
+        contact_id = place
     if contact_id is None and draft.contact_name:
         details["contact_name"] = draft.contact_name
     if after:

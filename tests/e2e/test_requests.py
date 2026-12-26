@@ -183,8 +183,8 @@ def test_two_wishes_in_one_sentence_make_one_errand_and_one_reminder(story):
 
 def test_find_me_a_plumber_rings_one_who_signed_up_nearby(story):
     story.rows(
-        "insert into providers (name, kind, phone, areas, password_hash)"
-        " values ('City Plumbers', 'plumber', %s, 'Kochi', 'x') returning id",
+        "insert into providers (name, kind, phone, areas, password_hash, greeted_at)"
+        " values ('City Plumbers', 'plumber', %s, 'Kochi', 'x', now()) returning id",
         NEW,
     )
     story.asks(errand("general", contact_name="a plumber"))

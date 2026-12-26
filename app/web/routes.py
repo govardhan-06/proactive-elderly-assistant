@@ -31,8 +31,13 @@ HEADERS = {
 SAID = {  # shown once after a form; the address only carries the name
     "asked": "Sent. The assistant will start on it within a minute.",
     "contact": "Number saved.",
-    "joined": f"You’ve joined. Keep your phone near: {words.FOR_SERVICES} rings you when somebody nearby"
-    " needs you.",
+    "rated": "Thank you. It helps to choose who is rung next time.",
+    "reported": "Thank you. They are not used for you again, and our team looks into it.",
+    "blocked": "Blocked for everybody. Their open requests stop.",
+    "cleared": "Closed. That family may get them again.",
+    "joined": f"You’ve joined. Keep your phone near: {words.FOR_SERVICES} rings you to say hello.",
+    "ringing": f"{words.FOR_SERVICES} is ringing you.",
+    "rung_enough": "We are ringing you already, or rang a few times today. Please try again later.",
     "details": "Your details are saved.",
     "open": "You are taking requests again.",
     "shut": "You are not rung about new requests until you switch this on again.",
@@ -341,17 +346,22 @@ def join_provider(
     if not problem:
         form["hash"] = auth.hash_password(password)
         with db.transaction() as tx:
-            row = tx.execute(
-                "insert into providers (name, kind, phone, areas, hours, password_hash) values (%(name)s,"
-                " %(kind)s, %(phone)s, %(areas)s, %(hours)s, %(hash)s) on conflict (phone) do nothing"
-                " returning id",
-                form,
-            ).fetchone()
+            row = (
+                providers.may_have(tx, form["phone"])
+                and tx.execute(
+                    "insert into providers (name, kind, phone, areas, hours, password_hash) values (%(name)s,"
+                    " %(kind)s, %(phone)s, %(areas)s, %(hours)s, %(hash)s) on conflict (phone) do nothing"
+                    " returning id",
+                    form,
+                ).fetchone()
+            )
+            if row:
+                providers.greet(tx, row["id"])
         if row:
             answer = go("/provider", "joined")
             auth.start_session(request, answer, "provider", form["phone"], form["hash"], row["id"])
             return answer
-        problem = "That phone number has already joined. Please log in."
+        problem = "That phone number has already joined, or cannot be used. Please log in."
     return _open_form(request, "join_provider", "provider", problem, 400, form=typed)
 
 
@@ -390,8 +400,10 @@ def change_provider(
     if not problem:
         try:
             with db.transaction() as tx:
-                providers.change(tx, form | {"id": session["id"]})
-            return go("/provider/details", "details")
+                changed = providers.change(tx, form | {"id": session["id"]})
+            if changed:
+                return go("/provider/details", "details")
+            problem = "That phone number cannot be used."
         except UniqueViolation:
             problem = "Another shop or service has already joined with that phone number."
     return _provider_page(request, session, "details", problem, typed)
@@ -402,6 +414,13 @@ def open_or_shut(session: ProviderForm, is_open: Text = ""):
     with db.transaction() as tx:
         tx.execute("update providers set is_open = %s where id = %s", [is_open == "yes", session["id"]])
     return go("/provider", "open" if is_open == "yes" else "shut")
+
+
+@router.post("/provider/hello")
+def ring_me_now(session: ProviderForm):
+    with db.transaction() as tx:
+        rung = providers.greet(tx, session["id"])
+    return go("/provider", "ringing" if rung else "rung_enough")
 
 
 @router.post("/provider/logout")
@@ -569,6 +588,41 @@ def cancel_errand(row_id: int, session: FamilyForm):
     return go("/", "errand_cancelled" if done else "maybe_done")
 
 
+@router.post("/errands/{row_id}/stars")
+def rate_provider(row_id: int, session: FamilyForm, stars: Text = "", back: Text = "/"):
+    with db.transaction() as tx:
+        db.lock_person(tx, session["id"])
+        done = stars in ("1", "2", "3", "4", "5") and providers.rate(tx, session["id"], row_id, int(stars))
+    return go("/history" if back == "/history" else "/", "rated" if done else "gone")
+
+
+@router.get("/places/{row_id}/report")
+def report_form(request: Request, row_id: int, session: Family):
+    return _report_page(request, session, row_id)
+
+
+def _report_page(request: Request, session: dict, row_id: int, problem: str = "") -> HTMLResponse:
+    with db.transaction() as tx:
+        contact = views.provider_contact(views.Viewer(tx, session["id"]), row_id)
+    if contact is None:
+        raise HTTPException(404)
+    status_code = 400 if problem else 200
+    return show(request, "report", status_code, csrf=session["csrf"], contact=contact, problem=problem)
+
+
+@router.post("/places/{row_id}/report")
+def report_provider(request: Request, row_id: int, session: FamilyForm, text: Text = ""):
+    text = clean(text)
+    if not text or len(text) > 1000:
+        return _report_page(request, session, row_id, "Please say what happened, in up to 1,000 characters.")
+    with db.transaction() as tx:
+        db.lock_person(tx, session["id"])
+        if not providers.report(tx, session["id"], row_id, text):
+            raise HTTPException(404)
+        actions.defer(tx, session["id"], clock.now())  # what is open with them ends now
+    return go("/places", "reported")
+
+
 @router.post("/pause")
 def pause(session: FamilyForm):
     with db.transaction() as tx:
@@ -614,6 +668,16 @@ def start_calls(request: Request, session: OperatorForm, sure: Text = ""):
             actions.start_everything(tx)
             actions.record_event(tx, None, "calls_started", "The operator started calls again.")
     return go("/operator", "started")
+
+
+@router.post("/operator/reports/{row_id}")
+def settle_report(row_id: int, session: OperatorForm, what: Text = ""):
+    if what not in ("block", "clear"):
+        return go("/operator", "gone")
+    with db.transaction() as tx:
+        for person_id in providers.close_report(tx, row_id, block=what == "block"):
+            actions.defer(tx, person_id, clock.now())
+    return go("/operator", "blocked" if what == "block" else "cleared")
 
 
 def _calls_stopped(tx: db.Tx) -> bool:

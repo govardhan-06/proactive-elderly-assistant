@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
-from app import clock, errand_types, guard
+from app import clock, errand_types, guard, providers
 from app.contracts import AgentState, ErrandView, Item, Purpose, Shape, Verdict
 from app.db import FOREVER, Tx
 
@@ -170,10 +170,7 @@ def load_state(tx: Tx, wakeup_id: int) -> State:
                 [person_id],
             )
         ],
-        contacts=tx.execute(
-            "select id, name, kind, used_at is null as is_new from contacts where person_id = %s order by id",
-            [person_id],
-        ).fetchall(),
+        contacts=providers.contacts_to_use(tx, person_id),
         history=[
             f"{_local(e['created_at'], now)[:16]} {e['text']}"
             for e in tx.execute(

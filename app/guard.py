@@ -3,7 +3,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from app import clock
+from app import clock, providers
 from app.config import settings
 from app.contracts import Purpose, Verdict
 from app.db import FOREVER, Tx
@@ -11,7 +11,7 @@ from app.numbers import BadNumber, normal_number
 
 PAISE_PER_MINUTE = 390
 REMINDER_WINDOW = timedelta(hours=1)  # three tries, at least 10 minutes apart
-LONGEST_CALL_MINUTES = {"ask_service": 3, "commit": 3}  # 5 for her or her family
+LONGEST_CALL_MINUTES = {"ask_service": 3, "commit": 3, "hello": 3}  # 5 for her or her family
 
 
 def worst_cost_paise(purpose: Purpose) -> int:
@@ -19,22 +19,26 @@ def worst_cost_paise(purpose: Purpose) -> int:
     return LONGEST_CALL_MINUTES.get(purpose, 5) * PAISE_PER_MINUTE
 
 
-def block_number(tx: Tx, number: str, direction: str, reason: str) -> bool:
+def block_number(tx: Tx, number: str, direction: str, reason: str, report_id: int | None = None) -> bool:
     """direction is 'in' or 'out'. False, and nothing blocked, for the number of a registered
     person or their family: a caller can fake it, and a block would stop red alerts."""
     number = normal_number(number)
     if tx.execute("select 1 from people where %s in (phone, family_phone)", [number]).fetchone():
         return False
     tx.execute(
-        "insert into blocked_numbers (phone, direction, reason) values (%s, %s, %s) on conflict do nothing",
-        [number, direction, reason],
+        "insert into blocked_numbers (phone, direction, reason, report_id) values (%s, %s, %s, %s)"
+        " on conflict do nothing",
+        [number, direction, reason, report_id],
     )
     return True
 
 
+NOBODY = {"phone": None, "family_phone": None, "timezone": "Asia/Kolkata", "paused_until": None}
+
+
 def may_contact(
     tx: Tx,
-    person_id: int,
+    person_id: int | None,
     number: str,
     purpose: Purpose,
     errand_id: int | None = None,
@@ -46,6 +50,7 @@ def may_contact(
     """May we ring `number` for this person now?
 
     The number must be the one that purpose rings: hers, her family's, or one of her contacts'.
+    person_id is None only for "hello", which rings a provider who has joined.
     event_id: the alert a tell_family call is about; a red one skips her hours, her pause and every cap.
     reminder_id: one that she or her family set, not the agent, may ring outside call hours within an hour
     of the chosen time, counted from reminders.pending_since. A moved call waits for call hours.
@@ -61,6 +66,8 @@ def may_contact(
     person = tx.execute(
         "select phone, family_phone, timezone, paused_until from people where id = %(person)s", ids
     ).fetchone()
+    if purpose == "hello":
+        person = NOBODY
     if person is None:
         raise LookupError(f"no person {person_id}")
 
@@ -80,7 +87,8 @@ def may_contact(
 
     if tx.execute(
         "select 1 from conversations where other_number = %(number)s and purpose <> 'inbound'"
-        " and state in ('queued', 'starting', 'active') and id is distinct from %(self)s::bigint",
+        " and state in ('queued', 'starting', 'active') and id is distinct from %(self)s::bigint"
+        " and (purpose <> 'hello' or state <> 'queued')",
         ids,
     ).fetchone():
         return Verdict(status="not_now", reason="another call to that number is waiting or running")
@@ -102,6 +110,14 @@ def _never(tx: Tx, ids: dict, purpose: Purpose, person: dict, red_alert: bool) -
     elif purpose in ("ask_service", "commit"):
         if reason := _never_a_service(tx, ids):
             return reason
+    elif purpose == "hello":
+        if not tx.execute(
+            "select 1 from providers v where phone = %(number)s and blocked_at is null and not exists"
+            " (select 1 from blocked_numbers b where b.phone = v.phone and direction = 'out')"
+            " and not exists (select 1 from people p where p.phone = v.phone)",
+            ids,
+        ).fetchone():
+            return "nobody we may ring has joined with that number"
     else:
         return "not a call we place"
     return None
@@ -119,6 +135,8 @@ def _never_a_service(tx: Tx, ids: dict) -> str | None:
         "select 1 from blocked_numbers where phone = %(number)s and direction = 'out'", ids
     ).fetchone():
         return "that number is blocked"
+    if providers.is_stopped(tx, ids["person"], ids["number"]):
+        return "they reported that provider, or we blocked it"
     return None
 
 
@@ -169,6 +187,7 @@ def _budget_is_spent(tx: Tx, ids: dict, purpose: Purpose, since: datetime) -> bo
     spent = tx.execute(
         "select coalesce(sum(cost_paise), 0) as paise from conversations"
         " where state <> 'cancelled' and id is distinct from %(self)s::bigint"
+        " and (purpose <> 'hello' or state <> 'queued')"  # it waits behind everybody's calls
         " and (state in ('queued', 'starting', 'active')"
         "      or coalesce(started_at, ended_at, created_at) >= %(since)s)",
         ids | {"since": since},

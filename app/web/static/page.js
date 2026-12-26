@@ -69,7 +69,7 @@ for (const field of document.querySelectorAll("[data-send]")) field.addEventList
 document.addEventListener("submit", event => {
   const form = event.target;
   if (form.dataset.confirm && !confirm(form.dataset.confirm)) return event.preventDefault();
-  for (const button of form.querySelectorAll("button")) button.disabled = true;
+  setTimeout(() => form.querySelectorAll("button").forEach(b => (b.disabled = true)));  // after its value was read
 });
 // a page restored by the Back button would keep its buttons off
 addEventListener("pageshow", () => document.querySelectorAll("button:disabled").forEach(b => (b.disabled = false)));

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import errors
 
-from app import actions, clock, db, guard
+from app import actions, clock, db, guard, providers
 from app.db import Tx
 
 REVIEW_AT = time(9)
@@ -33,6 +33,7 @@ def scan() -> None:
         _ring_family,
         _ring_reminders,
         _daily_reviews,
+        _greet_again,
         _send_waiting_work,
         _tell_provider_who_we_know,
     ):
@@ -322,10 +323,22 @@ def _reopen_abandoned_wakeups() -> None:
                 tx.execute(reopen, ["cancelled", row["id"], now])
 
 
+def _greet_again() -> None:
+    """One more try an hour after a hello call that nobody answered."""
+    for row in _rows(
+        "select v.id from providers v join conversations c on c.hello_to = v.id where v.greeted_at is null"
+        " and v.blocked_at is null group by v.id having count(*) = 1 and bool_and(c.state = 'ended')"
+        " and max(c.ended_at) <= %s",
+        [clock.now() - timedelta(hours=1)],
+    ):
+        with db.transaction() as tx:
+            providers.greet(tx, row["id"])
+
+
 def _send_waiting_work() -> None:
     now = clock.now()
     for task, query in (
-        ("deliver", "select id from conversations where state = 'queued' order by id"),
+        ("deliver", "select id from conversations where state = 'queued' order by purpose = 'hello', id"),
         # it may have been placed, so it is looked up and never sent again
         (
             "look_up",
