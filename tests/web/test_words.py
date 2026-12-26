@@ -40,11 +40,13 @@ def wake(her, reason, due_in, errand=None):
 
 
 # ---- open errands
-def test_checking_the_details(her):
+def test_looking_for_somebody_then_asking_for_what_is_missing(her):
     errand = her.errand(contact=None, confirmed=False)
-    assert line(her, errand) == "Checking the details with Testa"
-    her.call("ask_elder", errand, state="active")
-    assert line(her, errand) == "Checking the details with Testa"
+    assert line(her, errand) == "Looking for somebody nearby"
+    known = her.errand(confirmed=False)
+    assert line(her, known) == "Asking Testa"
+    her.call("ask_elder", known, state="active")
+    assert line(her, known) == "Asking Testa"
 
 
 def test_calling_the_contact_only_while_it_happens(her):
@@ -64,20 +66,11 @@ def test_no_answer_so_far_is_said(her):
     assert "Corner Shop did not answer yet. Tried 1 time." in shown(her, errand)
 
 
-def test_asking_her_then_placing_it(her):
-    errand = her.errand()
-    offer = her.offer(errand)
-    assert line(her, errand) == "Asking Testa"
-    assert "Nothing goes ahead until Testa says yes" in shown(her, errand)
-    her.yes(errand, offer)
-    assert line(her, errand) == "Testa said yes. Placing it"
-
-
 def test_a_commit_in_progress_is_not_called_ordered(her):
     errand = her.errand()
     commitment = her.committed(errand, "placing", call=False)
     her.call("commit", errand, commitment_id=commitment, state="active")
-    assert line(her, errand) == "Testa said yes. Placing it"
+    assert line(her, errand) == "Calling Corner Shop now"
     assert "Ordered" not in shown(her, errand)
 
 
@@ -157,7 +150,7 @@ LINES = {
     "declined": "Testa said no",
     "not_approved": "Testa did not give a clear yes",
     "unreachable": "Couldn't reach Corner Shop",
-    "refused": "Corner Shop could not do it",
+    "refused": "Corner Shop could not do it as asked",
     "unclear": "No clear answer from Corner Shop",
     "fraud": "Stopped. The call looked like a scam",
     "stopped_unsure": "Stopped to be safe",
@@ -184,9 +177,8 @@ def test_every_other_outcome_says_that_nothing_happened(her, outcome, expected):
     assert not any(f"{word} " in text or text.endswith(word) for word in ("Ordered", "Booked"))
 
 
-def test_nothing_was_ordered_uses_the_word_of_the_offer(her):
-    errand = her.errand()
-    her.offer(errand, "booking", None)
+def test_nothing_was_ordered_uses_the_word_for_what_they_wanted(her):
+    errand = her.errand(wants="booking")
     her.close(errand, "declined")
     assert "Nothing was booked." in shown(her, errand)
 
@@ -216,11 +208,7 @@ def test_a_scam_before_her_yes_does_not(her):
 def test_needs_family_says_why(her):
     errand = her.errand(contact=None)
     her.close(errand, "needs_family")
-    assert "There is no phone number to call." in shown(her, errand)
-    errand = her.errand(contact="Big Shop")
-    her.offer(errand, amount=2_500_000)
-    her.close(errand, "needs_family")
-    assert "₹25,000 is more than the assistant may agree to." in shown(her, errand)
+    assert "Nobody nearby who does this has joined yet." in shown(her, errand)
 
 
 def test_a_changed_errand_is_not_called_stopped(her):
@@ -230,28 +218,19 @@ def test_a_changed_errand_is_not_called_stopped(her):
 
 
 # ---- offers, steps, alerts, timeline
-def test_an_offer_shows_price_or_that_there_is_none_and_a_new_number(her):
-    contact = her.make.contact(her.her, name="New Clinic")
-    errand = her.errand(contact_id=contact)
-    her.offer(errand, "booking", None, when_text="Monday at ten")
-    offer = card(her, errand)["offer"]
-    assert offer["no_price"] and offer["amount"] is None and offer["is_new"]
-    assert (offer["who"], offer["when"]) == ("New Clinic", "Monday at ten")
-    priced = her.errand()
-    her.offer(priced, amount=48050)
-    assert card(her, priced)["offer"]["amount"] == "₹480.50"
-
-
 def test_the_dots_follow_the_facts(her):
     errand = her.errand()
-    assert [state for _, state in card(her, errand)["steps"]] == ["done", "now", "", "", ""]
-    her.committed(errand, "confirmed")
-    steps = card(her, errand)["steps"]
-    assert [label for label, _ in steps] == ["Details", "Price", "Agreed", "Ordered", "Told"]
-    assert [state for _, state in steps] == ["done"] * 4 + ["now"]
+    her.tx.execute("update errands set wants = 'order' where id = %s", [errand])
+    assert [state for _, state in card(her, errand)["steps"]] == ["done", "done", "now", ""]
+    her.committed(errand, "confirmed", amount_paise=48050, when_text="this evening")
+    shown_ = card(her, errand)
+    assert [label for label, _ in shown_["steps"]] == ["Asked", "Found someone", "Ordered", "Told"]
+    assert [state for _, state in shown_["steps"]] == ["done"] * 3 + ["now"]
+    assert shown_["status"].line == "Ordered, this evening"
+    assert (shown_["who"], shown_["price"], shown_["calls"]) == ("Corner Shop", "₹480.50", 1)
     lost = her.errand(contact="Far Shop")
     her.close(lost, "unreachable")
-    assert [state for _, state in card(her, lost)["steps"]][:3] == ["done", "stop", ""]
+    assert [state for _, state in card(her, lost)["steps"]][:3] == ["done", "done", "stop"]
 
 
 @pytest.mark.parametrize(
@@ -283,24 +262,6 @@ def test_a_red_alert_says_whether_the_family_was_reached(make, at, calls, phone,
     assert second["text"] == "Later amber" and second["reached"] is None
 
 
-def test_what_happened_shows_her_words_once_and_not_a_yes_she_did_not_give(her):
-    errand = her.errand()
-    said = {"original": "ശരി", "english": "Yes, go ahead"}
-    offer = her.offer(errand)
-    her.yes(errand, offer, evidence=said)
-    call = her.one("select conversation_id from consents")
-    her.tx.execute(
-        "update conversations set reading = jsonb_set(reading, '{key_lines}', %s::jsonb) where id = %s",
-        ['[{"original": "ശരി", "english": "Yes, go ahead"}]', call],
-    )
-    entry = card(her, errand)["timeline"][0]
-    assert entry["text"] == "Called Testa. Testa said yes."
-    assert entry["quotes"] == [{"text": "Yes, go ahead", "original": "ശരി"}]
-    other = her.errand(contact="Far Shop")
-    her.heard("ask_elder", other, {"consent": {"answer": "yes"}}, offer_id=her.offer(other))
-    assert "Testa did not give a clear yes." in card(her, other)["timeline"][0]["text"]
-
-
 def test_a_call_about_two_things_shows_each_errand_only_its_own_part(her):
     mine, other = her.errand(contact="One Shop"), her.errand(contact="Two Shop")
     call = her.heard("ask_elder", other, {"key_lines": [{"english": "about the other"}]})
@@ -315,29 +276,20 @@ def said(her, errand):
 
 def test_a_call_says_only_what_was_stored_as_fact(her):
     errand = her.errand()
-    call = her.heard("tell_elder", errand, {"heard": True, "handed_over": True}, heard=False)
+    call = her.heard("tell_elder", errand, {"heard": True}, heard=False)
     assert "was not heard" in said(her, errand)
     her.tx.execute("update conversations set heard = true where id = %s", [call])
     assert "Testa heard the news." in said(her, errand)
 
     details = her.errand(contact="One Shop")
-    call = her.heard("ask_elder", details, {"details_confirmed": True})
-    assert "confirmed" not in said(her, details)
-    her.tx.execute(
-        "update errands set confirmed_evidence = jsonb_build_object('conversation_id', %s::bigint)"
-        " where id = %s",
-        [call, details],
-    )
-    assert "Testa confirmed the details." in said(her, details)
+    call = her.heard("ask_elder", details)
+    assert "said yes" not in said(her, details)
+    her.tx.execute("update errands set asked_in = %s where id = %s", [call, details])
+    assert "Testa said yes." in said(her, details)
 
     asked = her.errand(contact="Two Shop")
-    no = {"consent": {"answer": "no"}, "handed_over": True}
-    her.heard("ask_elder", asked, no, offer_id=her.offer(asked))
-    assert "Testa said no" not in said(her, asked) and "not be sure it was Testa" in said(her, asked)
-
-    priced = her.errand(contact="Three Shop")
-    her.heard("ask_service", priced, {"service": {"result": "offer"}})
-    assert "They made an offer" not in said(her, priced)
+    her.heard("ask_elder", asked, {"reaction": "no", "wrong_person": True})
+    assert "Testa said no" not in said(her, asked) and "Testa was not there." in said(her, asked)
 
 
 @pytest.mark.parametrize("read", ["confirmed", "changed", "refused"])
@@ -346,7 +298,6 @@ def test_a_call_says_only_what_was_stored_as_fact(her):
     [
         ("confirmed", "They confirmed it."),
         ("refused", "They could not do it."),
-        ("superseded", "had changed, so it was not placed"),
         ("unknown", "not clear if it went through"),
     ],
 )

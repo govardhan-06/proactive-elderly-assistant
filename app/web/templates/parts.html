@@ -29,12 +29,11 @@
 <li{% if state %} class="{{ state }}"{% endif %}>{{ label }}<span class="unseen">: {{ {"done": "done", "now": "in progress", "stop": "stopped here", "": "not started"}[state] }}</span></li>
 {% endfor %}
 </ol>
-{% if card.price %}
-<div class="quote">
-{% if card.price.amount %}<strong>{{ card.price.amount }}</strong>{% endif %}
-{% if card.price.when %}<span>{{ card.price.when | hide_numbers }}</span>{% endif %}
-</div>
-{% endif %}
+{% if card.who or card.calls %}<dl class="facts">
+{% if card.who %}<div><dt>Who</dt><dd>{{ card.who | hide_numbers }}</dd></div>{% endif %}
+{% if card.price %}<div><dt>Price</dt><dd>{{ card.price }}</dd></div>{% endif %}
+{% if card.calls %}<div><dt>Calls</dt><dd>{{ card.calls }}</dd></div>{% endif %}
+</dl>{% endif %}
 {% if card.timeline %}
 <details class="happened" id="errand-{{ card.id }}-happened">
 <summary>Read the calls</summary>
@@ -45,7 +44,6 @@
 </ul>
 </details>
 {% endif %}
-<p class="soft cost">{{ card.cost }}</p>
 {% endmacro %}
 
 {% macro cancel(path, csrf, label, key, ask) %}

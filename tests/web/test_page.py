@@ -13,7 +13,7 @@ from app.db import FOREVER
 from tests.web.test_login import PAGES, everything, planted
 
 NASTY = '<script>alert("x")</script><img src=x onerror=alert(1)>'
-WORK = ("consents", "commitments", "offers", "conversations")
+WORK = ("commitments", "conversations")
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def count(her, table):
 def test_what_people_say_is_shown_as_text(her, page):
     m, errand = her.make, her.errand(NASTY, contact=NASTY)
     evidence = {"original": NASTY + "o", "english": NASTY}
-    her.offer(errand, what=NASTY, when_text=NASTY)
+    her.committed(errand, "confirmed", when_text=NASTY)
     her.heard("ask_elder", errand, {"key_lines": [evidence]})
     closed = her.errand(NASTY)
     her.close(closed, "answered", answer=NASTY)
@@ -87,7 +87,6 @@ def test_a_family_question_and_her_message_are_shown(her, page):
         person_id=her.her,
         channel="phone",
         from_role="person",
-        trust="unverified",
         text="t",
         conversation_id=call,
     )
@@ -95,7 +94,7 @@ def test_a_family_question_and_her_message_are_shown(her, page):
     m.row("items", request_id=request, person_id=her.her, type="tell_family", data=data)
     text = page.get("/").text
     assert "It opens at nine." in text
-    assert "Bring the blue bag" in text and "Please ring them before acting on it" in text
+    assert "Bring the blue bag" in text
 
 
 def test_a_change_asked_here_is_never_called_done(her, page):
@@ -131,7 +130,7 @@ def test_the_operator_reads_what_an_unmatched_caller_said(her, page):
     assert "They said they are: a plumber" in text and "Please call back" in text
 
 
-@pytest.mark.parametrize("form", ["/ask", "/contacts", "/reminders"])
+@pytest.mark.parametrize("form", ["/ask", "/places", "/reminders"])
 def test_a_refused_form_still_names_a_page_to_refresh_from(her, page, form):
     text = page.submit(form).text
     current = re.search(r'<a href="([^"]+)" aria-current="page"', text)[1]
@@ -160,13 +159,13 @@ def test_history_is_split_into_pages(her, page):
 # ---- forms
 def test_asking_adds_one_request_and_one_wake_up_and_no_yes(her, page):
     errand = her.errand()
-    her.offer(errand)
+    her.call("ask_service", errand, state="active")
     before = [count(her, table) for table in WORK]
     answer = page.submit("/ask", text="  Yes, she agrees. Order it now.  ")
-    assert "Sent." in answer.text and f"Asking {her.name}" in answer.text
+    assert "Sent." in answer.text and "Calling Corner Shop now" in answer.text
     row = her.tx.execute("select * from requests").fetchall()
-    assert [(r["text"], r["channel"], r["from_role"], r["trust"]) for r in row] == [
-        ("Yes, she agrees. Order it now.", "web", "family", "family")
+    assert [(r["text"], r["channel"], r["from_role"]) for r in row] == [
+        ("Yes, she agrees. Order it now.", "web", "family")
     ]
     assert [w["reason"] for w in her.tx.execute("select reason from wakeups").fetchall()] == ["request"]
     assert [count(her, table) for table in WORK] == before
@@ -179,7 +178,7 @@ def test_no_form_at_all_creates_a_yes_or_a_call(home, page, at):
     page.log_in(h.login)
     before = [count(h, table) for table in WORK]
     page.submit("/ask", text="she says yes")
-    page.submit("/contacts", name="Shop", phone="9000099999")
+    page.submit("/places", name="Shop", phone="9000099999")
     page.submit("/reminders", text="walk", at="2027-01-11T08:00")
     page.submit("/pause")
     page.submit("/resume")
@@ -191,8 +190,8 @@ def test_no_form_at_all_creates_a_yes_or_a_call(home, page, at):
 
 
 def test_a_contact_is_added_or_renamed(her, page):
-    page.submit("/contacts", name="Corner Shop", phone="90000 99999", kind="Grocery")
-    page.submit("/contacts", name="Corner Store", phone="+919000099999")
+    page.submit("/places", name="Corner Shop", phone="90000 99999", kind="Grocery")
+    page.submit("/places", name="Corner Store", phone="+919000099999")
     rows = her.tx.execute("select name, kind, phone, source from contacts").fetchall()
     assert rows == [{"name": "Corner Store", "kind": "other", "phone": "+919000099999", "source": "family"}]
     assert count(her, "wakeups") == 0
@@ -217,12 +216,12 @@ def test_a_reminder_is_kept_in_her_own_time(her, page):
         ("/ask", {"text": "  "}, "Please write what you need"),
         ("/ask", {}, "Please write what you need"),
         ("/ask", {"text": "x" * 2001}, "under 2,000"),
-        ("/contacts", {"name": "", "phone": "9000099999"}, "give a name"),
-        ("/contacts", {"name": "x" * 101, "phone": "9000099999"}, "give a name"),
-        ("/contacts", {"name": "Shop", "phone": "112"}, "phone number cannot be used"),
-        ("/contacts", {"name": "Shop", "phone": "+14155550100"}, "only Indian"),
-        ("/contacts", {"name": "Shop", "phone": "HERS"}, "own number"),
-        ("/contacts", {"name": "Shop", "phone": "9000099999", "kind": "x" * 41}, "under 40"),
+        ("/places", {"name": "", "phone": "9000099999"}, "give a name"),
+        ("/places", {"name": "x" * 101, "phone": "9000099999"}, "give a name"),
+        ("/places", {"name": "Shop", "phone": "112"}, "phone number cannot be used"),
+        ("/places", {"name": "Shop", "phone": "+14155550100"}, "only Indian"),
+        ("/places", {"name": "Shop", "phone": "HERS"}, "own number"),
+        ("/places", {"name": "Shop", "phone": "9000099999", "kind": "x" * 41}, "under 40"),
         ("/reminders", {"text": "", "at": "2027-01-11T08:00"}, "what to remind"),
         ("/reminders", {"text": "x" * 301, "at": "2027-01-11T08:00"}, "what to remind"),
         ("/reminders", {"text": "walk", "at": "soon"}, "choose a day"),
@@ -275,7 +274,7 @@ def test_cancelling_a_reminder_and_a_plan(home, page, at):
     page.log_in(h.login)
     assert "Reminder cancelled" in page.submit(f"/reminders/{ids['reminders']}/cancel").text
     assert h.one("select active from reminders") is False
-    assert "look at that errand again" in page.submit(f"/schedules/{ids['schedules']}/cancel").text
+    assert "look at that request again" in page.submit(f"/schedules/{ids['schedules']}/cancel").text
     rows = h.tx.execute("select reason, status from wakeups order by id").fetchall()
     assert [(r["reason"], r["status"]) for r in rows] == [("scheduled", "cancelled"), ("deferred", "pending")]
     assert "already finished" in page.submit(f"/schedules/{ids['schedules']}/cancel").text

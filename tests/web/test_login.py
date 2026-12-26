@@ -9,13 +9,15 @@ from pydantic import SecretStr
 from app import clock
 from app.config import settings
 from app.web import auth
+from app.web.auth import hash_password
 from app.web.routes import router
-from tests.web.conftest import HASH, scrypt
+from tests.web.conftest import HASH
 
-PAGES = ["/", "/plans", "/contacts", "/history"]
+PAGES = ["/", "/plans", "/places", "/history"]
 FORMS = [
     "/ask",
-    "/contacts",
+    "/switch",
+    "/places",
     "/reminders",
     "/reminders/{id}/cancel",
     "/schedules/{id}/cancel",
@@ -35,7 +37,6 @@ def planted(home, name):
     h = home(name, address=f"{name} street")
     make, her = h.make, h.her
     open_errand = h.errand(f"{name} open", contact=f"{name} shop")
-    h.offer(open_errand, what=f"{name} offer")
     h.heard("ask_elder", open_errand, {"key_lines": [{"original": f"{name} o", "english": f"{name} e"}]})
     closed = h.errand(f"{name} closed", contact=f"{name} clinic")
     h.close(closed, "answered", answer=f"{name} answer")
@@ -60,6 +61,7 @@ def planted(home, name):
 def test_every_page_and_form_is_in_these_lists():
     routes = {(method, route.path) for route in router.routes for method in route.methods - {"HEAD"}}
     outside = {("GET", "/login"), ("POST", "/login"), ("POST", "/logout"), ("GET", "/static/{name}")}
+    outside |= {(m, p) for m, p in routes if p.startswith(("/join/", "/provider"))}  # see test_providers.py
     operator = {(m, p) for m, p in routes if p.startswith("/operator")}
     known = {("GET", p) for p in PAGES} | {("POST", p.replace("{id}", "{row_id}")) for p in FORMS}
     assert routes - outside - operator == known
@@ -78,7 +80,7 @@ def test_a_wrong_login_is_refused_without_saying_which_part(home, page, login, p
     home("Anna")
     answer = page.log_in(login, password)
     assert answer.status_code == 401 and "do not match" in answer.text
-    assert page.get("/", follow_redirects=False).status_code == 303
+    assert page.get("/plans", follow_redirects=False).status_code == 303
 
 
 def test_no_password_hash_or_a_broken_one_never_lets_anyone_in(home, browser):
@@ -160,7 +162,7 @@ def test_a_new_password_makes_every_browser_a_stranger_again(home, browser, at, 
     at("2027-01-10 11:00")
     home("Anna")
     old, stranger = known_as_anna(browser), browser()
-    live_make.tx.execute("update people set family_password_hash = %s", [scrypt("another")])
+    live_make.tx.execute("update people set family_password_hash = %s", [hash_password("another")])
     for _ in range(5):
         stranger.log_in("family-of-anna", "wrong")
     assert old.log_in("family-of-anna", "another").status_code == 429
@@ -222,8 +224,8 @@ def test_without_login_every_page_and_form_gives_and_changes_nothing(home, page,
     _, ids = planted(home, "Anna")
     before = everything(live_make.tx)
     for path in PAGES:
-        answer = page.get(path)
-        assert answer.url.path == "/login" and "Anna" not in answer.text
+        answer = page.get(path)  # the first address is the front page for visitors
+        assert answer.url.path == ("/" if path == "/" else "/login") and "Anna" not in answer.text
     for form in FORMS:
         path = form.format(id=ids.get(form.split("/")[1]))
         answer = page.post(path, data={"csrf": page.token("/login"), "text": "x"})
@@ -264,16 +266,16 @@ def test_a_changed_cookie_an_old_one_and_a_new_password_all_log_out(home, page, 
     good = page.cookies["family"]
     page.cookies.clear()
     page.cookies.set("family", ("B" if good[0] == "A" else "A") + good[1:])
-    assert page.get("/").url.path == "/login"
+    assert page.get("/plans").url.path == "/login"
     page.cookies.clear()
     page.log_in(h.login)
-    live_make.tx.execute("update people set family_password_hash = %s", [scrypt("another")])
-    assert page.get("/").url.path == "/login"
+    live_make.tx.execute("update people set family_password_hash = %s", [hash_password("another")])
+    assert page.get("/plans").url.path == "/login"
     page.cookies.clear()
     page.log_in(h.login, "another")
-    assert page.get("/").url.path == "/"
+    assert page.get("/plans").url.path == "/plans"
     at("2027-01-30 11:00")
-    assert page.get("/").url.path == "/login"
+    assert page.get("/plans").url.path == "/login"
 
 
 def test_pages_are_private_and_run_no_foreign_script(home, page):

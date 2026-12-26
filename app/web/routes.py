@@ -39,7 +39,7 @@ SAID = {  # shown once after a form; the address only carries the name
     "reminder": "Reminder added.",
     "late_reminder": "Reminder added. It rings at the time you chose, which is outside the usual call hours.",
     "reminder_cancelled": "Reminder cancelled.",
-    "schedule_cancelled": "Cancelled. The assistant will look at that errand again.",
+    "schedule_cancelled": "Cancelled. The assistant will look at that request again.",
     "errand_cancelled": "Cancelled. Nothing will be ordered, booked or sent.",
     "maybe_done": "This may already have gone through, so nothing was changed. Please check with them.",
     "paused": "Paused. Only urgent alerts still ring the family phone.",

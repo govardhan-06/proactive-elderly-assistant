@@ -141,7 +141,7 @@ def _open(e: ErrandFacts, a: Around) -> tuple[str, str]:
     them = e.contact_name or "them"
     nothing_yet = "Nothing has been ordered, booked or sent yet."
     if e.commitment == "confirmed":
-        return DONE.get(e.wants, "Done"), f"{them} confirmed it."
+        return _placed(e), f"{them} confirmed it."
     if a.call:
         purpose, state = a.call["purpose"], a.call["state"]
         if state == "ended":
@@ -162,9 +162,16 @@ def _open(e: ErrandFacts, a: Around) -> tuple[str, str]:
     if resumes := a.paused_until or a.resumes:  # work that is due waits for the pause to end
         other_day = "" if resumes.date() == a.now.date() else f" {day(resumes, a.now)}"
         return f"Will continue at {clock_time(resumes)}{other_day}", _tried(e, a) or nothing_yet
+    if e.contact_id is None and not e.searched:
+        return "Looking for somebody nearby", nothing_yet
     if e.needs_details:
         return f"Asking {a.name}", _tried(e, a) or nothing_yet
     return f"Calling {them} next", _tried(e, a) or nothing_yet
+
+
+def _placed(e: ErrandFacts) -> str:
+    """Booked, tomorrow at 10:30."""
+    return ", ".join(filter(None, [DONE.get(e.wants, "Done"), e.when_text]))
 
 
 def _tried(e: ErrandFacts, a: Around) -> str:
@@ -191,7 +198,7 @@ def _outcome(e: ErrandFacts, a: Around) -> tuple[str, str]:
 def _result(e: ErrandFacts, a: Around, them: str) -> tuple[str, str]:
     nothing = NOTHING.get(e.wants, NOTHING_AT_ALL)
     if e.outcome == "done" and e.commitment == "confirmed":
-        return DONE.get(e.wants, "Done"), f"{them} confirmed it."
+        return _placed(e), f"{them} confirmed it."
     if e.outcome in ("done", "unknown"):
         return (
             f"We don't know if this went through. Please check with {them}",
@@ -221,15 +228,16 @@ def _result(e: ErrandFacts, a: Around, them: str) -> tuple[str, str]:
 
 def _needs_family(e: ErrandFacts) -> str:
     if e.contact_id is None:
-        return "There is no phone number to call."
+        return "Nobody nearby who does this has joined yet."
     return "The assistant could not finish it by itself."
 
 
 def _steps(e: ErrandFacts) -> list[tuple[str, str]]:
-    """The dots. The fourth is named "Ordered" or "Booked" only once that is confirmed."""
+    """The dots. The third is named "Ordered" or "Booked" only once that is confirmed."""
     confirmed = e.commitment == "confirmed"
     act = {"order": "Order", "booking": "Booking", "cancellation": "Cancelling", "message": "Message"}
-    steps = [("Details", not e.needs_details or e.outcome is not None)]
+    asked = bool(e.outcome) or (e.confirmed and not e.missing)
+    steps = [("Asked", asked), ("Found someone", e.contact_id is not None)]
     if e.wants:
         steps.append((DONE[e.wants] if confirmed else act[e.wants], confirmed))
     else:

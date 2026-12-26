@@ -184,21 +184,19 @@ def errand_card(v: Viewer, errand_id: int) -> dict[str, Any]:
     e = errand_view(v.tx, errand_id)
     around, extra = _around(v, errand_id)
     status = words.status(e, around)
-    price = None
-    if e.commitment == "confirmed":
-        price = {"amount": rupees(e.price_paise) if e.price_paise is not None else None, "when": e.when_text}
-    calls, paise = _cost(v, "errand_id", errand_id)
+    priced = e.commitment == "confirmed" and e.price_paise is not None
     return {
         "id": errand_id,
         "goal": e.goal,
         "status": status,
         "steps": status.steps,
-        "price": price,
+        "who": e.contact_name,
+        "price": rupees(e.price_paise) if priced else None,
         "is_open": e.status == "open",
         "can_cancel": e.status == "open" and e.outcome is None,
         "why": extra["why"],
         "timeline": _timeline(v, errand_id, extra),
-        "cost": _cost_words(calls, paise),
+        "calls": _calls(v, errand_id),
     }
 
 
@@ -454,18 +452,13 @@ def _family_reached(v: Viewer, event_id: int) -> str:
 
 
 # ---- money and pauses
-def _cost(v: Viewer, column: str, value: int) -> tuple[int, float]:
-    """A waiting call only has an estimate, so it is left out."""
-    row = v.rows(
-        "select count(*) as calls, coalesce(sum(cost_paise), 0) + (select coalesce(sum(cost_paise), 0)"
-        f"   from usage where person_id = %s and {column} = %s) as paise from conversations"
-        f" where person_id = %s and {column} = %s and state in ('active', 'ended', 'lost')",
+def _calls(v: Viewer, errand_id: int) -> int:
+    return v.rows(
+        "select count(*) as calls from conversations where person_id = %s and errand_id = %s"
+        " and state in ('active', 'ended', 'lost')",
         v.id,
-        value,
-        v.id,
-        value,
-    )[0]
-    return row["calls"], float(row["paise"])
+        errand_id,
+    )[0]["calls"]
 
 
 def _cost_words(calls: int, paise: float) -> str:

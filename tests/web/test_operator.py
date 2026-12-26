@@ -111,7 +111,7 @@ def test_family_reads_plainly_on_every_page_that_all_is_stopped(her, operator, b
     family.log_in(her.login)
     actions.pause(her.tx, her.her)
     press(operator, "/operator/stop")
-    for path in ("/", "/plans", "/contacts", "/history"):
+    for path in ("/", "/plans", "/places", "/history"):
         text = family.get(path).text
         assert "All calls are stopped since 2:10 pm." in text
         assert "Nobody is rung, not even for an urgent alert" in text
