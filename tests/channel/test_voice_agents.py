@@ -45,7 +45,7 @@ def test_the_instructions_cover_every_purpose():
     service = (FOLDER / "service-caller.md").read_text()
     for purpose in ("inbound", "ask_elder", "tell_elder", "tell_family", "family_alert"):
         assert f"\n## {purpose}:" in elder
-    for purpose in ("ask_service", "commit"):
+    for purpose in ("ask_service", "commit", "hello"):
         assert f"\n## {purpose}:" in service
 
 

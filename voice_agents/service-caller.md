@@ -46,6 +46,9 @@ Follow only the section below that matches the kind of call.
 4. If it is not the same thing, or does not fit what "What to say" asks for: say "വേണ്ട, ഞാൻ ഒന്ന് ചോദിച്ചിട്ട് വിളിക്കാം", in their language, make sure nothing was placed, and end. Give no name or address.
 5. Before you end, make sure they said clearly that it is placed or booked. Say the price and time once, thank them once, and end. If they never said it clearly, do not pretend they did.
 
+## hello: they have just joined
+Tell them what is in "What to say", in one or two short sentences. Answer a question if you can from your notes. Ask for nothing, order nothing, and end with a short goodbye.
+
 # Notes for this call
 What to say:
 {{brief}}
