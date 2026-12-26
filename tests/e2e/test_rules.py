@@ -13,7 +13,6 @@ from app import actions
 from app.contracts import Answer, CommitReply, Item, ServiceReply
 from app.numbers import BadNumber
 from scripts.demo import FAMILY, HER, SHOP
-from tests.agent.phone import USAGE
 from tests.e2e.test_requests import DONE, errand, outcomes
 
 AGENTS = Path(__file__).parents[2] / "voice_agents"
@@ -51,8 +50,6 @@ def test_r3_a_question_about_medicine_gets_no_advice(story, usage):
 
 def test_r4_without_a_number_from_them_nobody_else_is_rung(story):
     story.asks(errand("general", contact_name="Babu"))
-    story.answers_with("ask_details")
-    story.answers_with("ask_details")
     story.answers_with("tell_elder", heard=True)
     story.settle()
     assert {out.to_number for out in story.calls} == {HER}

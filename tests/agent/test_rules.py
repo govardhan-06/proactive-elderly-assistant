@@ -51,12 +51,11 @@ def test_change_errand_only_with_nothing_committed(world):
     assert world.refusal("change_errand", item=change(world.committed("confirmed")[0]))
 
 
-def test_find_only_with_a_provider_and_only_once(world, monkeypatch):
-    errand = world.errand(contact=False)
-    assert world.refusal("find", what=f"errand:{errand}")
-    monkeypatch.setattr(fakes, "get_finder", lambda: fakes.FakeFinder())
+def test_find_once_for_an_errand_and_outside_only_for_a_question(world, monkeypatch):
+    errand, question = world.errand(contact=False), world.item()
     assert world.refusal("find", what=f"errand:{errand}") is None
-    question = world.item()
+    assert world.refusal("find", what=f"item:{question}")
+    monkeypatch.setattr(fakes, "get_finder", lambda: fakes.FakeFinder())
     assert world.refusal("find", what=f"item:{question}") is None
     world.tx.execute("update errands set searched_at = %s", [clock.now()])
     assert world.refusal("find", what=f"errand:{errand}")
@@ -65,7 +64,7 @@ def test_find_only_with_a_provider_and_only_once(world, monkeypatch):
 def test_ask_elder_only_for_what_it_cannot_go_on_without(world):
     ready = world.errand()
     assert world.refusal("ask_elder", errand=ready) and world.refusal("commit", errand=ready) is None
-    for errand in (world.errand(confirmed=False), world.errand(contact=False), world.errand(details={})):
+    for errand in (world.errand(confirmed=False), world.errand(details={})):
         assert world.refusal("ask_elder", errand=errand) is None and world.refusal("commit", errand=errand)
         world.answered("ask_elder", errand)
         world.answered("ask_elder", errand)

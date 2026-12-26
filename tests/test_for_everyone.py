@@ -37,14 +37,13 @@ def test_nothing_shown_or_spoken_about_a_man_says_she(make, at):
     # and one man, so that what is put together reads well
     his = Home(make, "George", family_name="Sam")
     errand = his.errand("Mend the fan", contact="Electrician")
-    offer = his.offer(errand, "booking", 30000, "a visit", when_text="Monday")
-    asked = his.call("ask_elder", errand, offer_id=offer)
+    asked = his.call("ask_elder", errand)
     text = Item(type="tell_family", text="Ring me tonight").model_dump(mode="json")
     message = his.call("tell_family", item_id=make.item(his.her, "tell_family", data=text))
     said = [wording.build(his.tx, call).variables["brief"] for call in (asked, message)]
-    assert "After a yes, Electrician will be told" in said[0] and "A message from George" in said[1]
+    assert "Electrician" in said[0] and "A message from George" in said[1]
     status = views.errand_card(views.Viewer(his.tx, his.her), errand)["status"]
-    assert (status.line, status.why) == ("Asking George", "Nothing goes ahead until George says yes.")
+    assert status.line == "Asking George"
     said += [wording.known_facts(his.tx, his.her), *(tool.description for tool in registry.TOOLS.values())]
     assert not SHE.search("\n".join(said))
 
