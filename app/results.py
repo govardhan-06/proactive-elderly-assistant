@@ -31,6 +31,7 @@ from app.db import FOREVER, Tx
 from app.numbers import BadNumber, normal_number
 
 EMERGENCY_PAUSE = timedelta(hours=2)
+LONGEST_INBOUND_PAUSE = timedelta(hours=24)  # anyone can fake her number and silence her reminders
 COMMIT_TRIES = 3
 REMINDER_TRIES = 3
 LONGEST_CALL = timedelta(minutes=10)  # an alert from this number within it is about the same call
@@ -331,7 +332,11 @@ def _safety(tx: Tx, conv: dict, reading: Reading, her: bool) -> None:
     safety, purpose = reading.safety, conv["purpose"]
     if purpose == "tell_family":  # they repeat our own alert back to us
         return
-    evidence = {"line": safety.evidence and safety.evidence.model_dump(), "reason": safety.fraud_reason}
+    evidence = {
+        "line": safety.evidence and safety.evidence.model_dump(),
+        "reason": safety.fraud_reason,
+        "asked": [item.text for item in reading.items],
+    }
     ended = conv["ended_at"] or clock.now()
     since = (conv["started_at"] or ended - LONGEST_CALL) - timedelta(minutes=1)
     number = conv["other_number"]
@@ -550,9 +555,10 @@ def _told(tx: Tx, conv: dict, heard: bool) -> None:
 def _she_asked(tx: Tx, conv: dict, reading: Reading, sure: bool) -> None:
     if not reading.items:
         return
-    person_id = conv["person_id"]
+    person_id, inbound = conv["person_id"], conv["purpose"] == "inbound"
+    honest = reading.safety.fraud == "no"
     trusted = set()
-    if sure and reading.safety.fraud == "no":
+    if sure and honest:
         trusted = {
             row["id"]
             for row in tx.execute(
@@ -567,13 +573,17 @@ def _she_asked(tx: Tx, conv: dict, reading: Reading, sure: bool) -> None:
         " values (%s, 'phone', 'person', %s, %s, %s) returning id",
         [
             person_id,
-            "unverified" if conv["purpose"] == "inbound" else "verified",
+            "unverified" if inbound or not honest else "verified",
             "\n".join(item.text for item in items)[:2000],
             conv["id"],
         ],
     ).fetchone()["id"]
-    for item_id, item in zip(state.save_items(tx, request_id, items), items, strict=True):
-        if item.type == "change" and item.change and _apply_change(tx, person_id, item, sure):
+    ids = state.save_items(tx, request_id, items)
+    if not honest:  # kept for the family to see, with the alert; nobody acts on them
+        tx.execute("update items set status = 'dropped' where id = any(%s)", [ids])
+        return
+    for item_id, item in zip(ids, items, strict=True):
+        if item.type == "change" and item.change and _apply_change(tx, conv, item, sure):
             tx.execute("update items set status = 'handled' where id = %s", [item_id])
 
 
@@ -589,9 +599,9 @@ def _only_real_confirmation(item: Item, trusted: set[int]) -> Item:
     return item.model_copy(update={"errand": check(item.errand), "reminder": reminder})
 
 
-def _apply_change(tx: Tx, person_id: int, item: Item, sure: bool) -> bool:
+def _apply_change(tx: Tx, conv: dict, item: Item, sure: bool) -> bool:
     """Stopping is always safe, so it does not wait for the agent. False: the agent deals with it."""
-    change = item.change
+    change, person_id, inbound = item.change, conv["person_id"], conv["purpose"] == "inbound"
     if change.action == "cancel":
         errands = tx.execute(
             "select id from errands where person_id = %s and (id = %s or status = 'open') order by id",
@@ -600,16 +610,31 @@ def _apply_change(tx: Tx, person_id: int, item: Item, sure: bool) -> bool:
         ids = [row["id"] for row in errands]
         for errand_id in [change.errand_id] if change.errand_id in ids else ids:
             actions.cancel_errand(tx, person_id, errand_id)
-        return True
-    if change.errand_id is not None:
+        text = "Something was cancelled"
+    elif change.errand_id is not None:
         return False
-    if change.action == "pause":
-        actions.pause(tx, person_id, _pause_end(tx, person_id, change.details.get("until")))
-        return True
-    if change.action == "resume" and sure:
+    elif change.action == "pause":
+        until = _pause_end(tx, person_id, change.details.get("until"))
+        if inbound:
+            until = min(until, clock.now() + LONGEST_INBOUND_PAUSE)
+        actions.pause(tx, person_id, until)
+        text = "Our calls to her were paused"
+    elif change.action == "resume" and sure:
         actions.resume(tx, person_id)
-        return True
-    return False
+        text = "Our calls to her were started again"
+    else:
+        return False
+    if inbound:
+        actions.record_event(
+            tx,
+            person_id,
+            "unconfirmed_change",
+            f"{text} by a call from her number. We cannot be sure it was her.",
+            level="amber",
+            conversation_id=conv["id"],
+            evidence={"asked": item.text},
+        )
+    return True
 
 
 def _pause_end(tx: Tx, person_id: int, until: str | None) -> datetime:
@@ -672,10 +697,14 @@ def _details(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> N
         return
     fields = {field.name for field in kind.fields} | {"contact_name"}
     details = errand["details"] | {k: v for k, v in reading.details.items() if k in fields and v}
-    contact_id = _new_contact(tx, errand, reading.contact_phone, details) or errand["contact_id"]
-    changed = details != errand["details"] or contact_id != errand["contact_id"]
+    given = reading.contact_phone or None
+    contact_id = _new_contact(tx, errand, given, details) if given else errand["contact_id"]
+    unusable = given is not None and contact_id is None  # so she did not mean the contact it has now
+    contact_id = contact_id or errand["contact_id"]
+    confirmed = reading.details_confirmed and not unusable
+    changed = details != errand["details"] or contact_id != errand["contact_id"] or unusable
     confirmed_at, evidence = errand["confirmed_at"], errand["confirmed_evidence"]
-    if reading.details_confirmed:
+    if confirmed:
         confirmed_at, evidence = clock.now(), {"conversation_id": conv["id"], "lines": _lines(reading)}
     elif changed:  # what she confirmed before was something else
         confirmed_at = evidence = None
@@ -684,7 +713,7 @@ def _details(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> N
         " where id = %s",
         [Jsonb(details), contact_id, confirmed_at, Jsonb(evidence) if evidence else None, errand["id"]],
     )
-    if errand["yes_first"] and reading.details_confirmed and contact_id:
+    if errand["yes_first"] and confirmed and contact_id:
         words = "; ".join(details[name] for name in kind.share_before_yes if details.get(name))
         tx.execute(  # her own words to pass on; she is asked for a yes to exactly these
             "insert into offers (person_id, errand_id, contact_id, kind, what)"
@@ -693,10 +722,8 @@ def _details(tx: Tx, conv: dict, reading: Reading, kind: ErrandType | None) -> N
         )
 
 
-def _new_contact(tx: Tx, errand: dict, phone: str | None, details: dict[str, str]) -> int | None:
-    """None when she gave no usable number, or another open errand is with that number: only one may be."""
-    if not phone:
-        return None
+def _new_contact(tx: Tx, errand: dict, phone: str, details: dict[str, str]) -> int | None:
+    """None when it is no usable number, or another open errand is with it: only one may be."""
     name = details.get("contact_name") or "New contact"
     try:
         contact_id = actions.add_contact(tx, errand["person_id"], name[:100], phone, source="person")

@@ -142,11 +142,41 @@ def test_an_unclear_cancel_stops_everything_not_yet_ordered(desk):
     assert len(desk.events("cancel_after_commit")) == 1
 
 
-def test_a_pause_is_applied_at_once_with_its_end(desk, at):
-    desk.finish(desk.call("inbound"), reading(items=[change("pause", until="2027-01-12T09:00")]))
+def test_a_pause_on_our_own_call_is_applied_at_once_with_its_end(desk, at):
+    desk.finish(desk.call("tell_elder"), reading(items=[change("pause", until="2027-01-12T09:00")]))
     assert desk.one("select paused_until from people")["paused_until"] == at("2027-01-12 09:00")
-    desk.finish(desk.call("inbound"), reading(items=[change("pause")]))
+    desk.finish(desk.call("tell_elder"), reading(items=[change("pause")]))
     assert desk.one("select paused_until from people")["paused_until"] == db.FOREVER
+    assert desk.events("unconfirmed_change") == []
+
+
+@pytest.mark.parametrize(
+    "details, hours", [({}, 24), ({"until": "2027-02-12T09:00"}, 24), ({"until": "2027-01-10T14:00"}, 3)]
+)
+def test_a_pause_from_a_call_that_could_be_faked_is_short_and_seen(desk, morning, details, hours):
+    desk.finish(desk.call("inbound"), reading(items=[change("pause", **details)]))
+    assert desk.one("select paused_until from people")["paused_until"] == morning + timedelta(hours=hours)
+    [event] = desk.events("unconfirmed_change")
+    assert event["level"] == "amber"
+
+
+def test_family_sees_a_cancel_from_a_call_that_could_be_faked(desk):
+    desk.finish(desk.call("inbound"), reading(items=[change("cancel", desk.errand)]))
+    assert desk.one("select status from errands")["status"] == "closed"
+    assert [e["level"] for e in desk.events("unconfirmed_change")] == ["amber"]
+
+
+@pytest.mark.parametrize("purpose", ["inbound", "tell_elder"])
+@pytest.mark.parametrize("fraud", ["unsure", "yes"])
+def test_what_is_asked_on_a_suspicious_call_is_only_shown(desk, purpose, fraud):
+    asked = [change("cancel", desk.errand), change("pause"), MILK]
+    desk.finish(desk.call(purpose), reading(items=asked, fraud=fraud))
+    assert desk.one("select status from errands")["status"] == "open"
+    assert desk.one("select paused_until from people")["paused_until"] is None
+    assert desk.one("select trust from requests")["trust"] == "unverified"
+    assert desk.count("items", "status = 'dropped'") == 3
+    [alert] = desk.events("stopped_unsure")
+    assert alert["evidence"]["asked"] == ["cancel", "pause", "Also get milk"]
 
 
 @pytest.mark.parametrize("sure", [True, False])
@@ -303,11 +333,21 @@ def test_her_own_message_becomes_an_offer_she_must_still_approve(desk):
     assert desk.count("consents") == 0
 
 
-def test_a_number_another_open_errand_uses_does_not_break_the_call(desk):
-    busy = desk.make.contact(desk.her, phone="+919111111111")
-    desk.make.errand(desk.her, contact_id=busy)
-    desk.finish(desk.call("ask_elder"), reading(contact_phone="9111111111", details_confirmed=True))
-    assert desk.one("select contact_id from errands where id = %s", desk.errand)["contact_id"] == desk.shop
+@pytest.mark.parametrize("phone", ["9111111111", "112"])  # another open errand has it; not a number
+def test_a_number_we_cannot_use_never_falls_back_to_the_old_contact(desk, phone):
+    desk.make.errand(desk.her, contact_id=desk.make.contact(desk.her, phone="+919111111111"))
+    desk.tx.execute("update errands set kind = 'general', yes_first = true where id = %s", [desk.errand])
+    said = {
+        "details": {"request": "Tell him I have a fever"},
+        "contact_phone": phone,
+        "details_confirmed": True,
+    }
+    desk.finish(desk.call("ask_elder"), reading(**said))
+    errand = desk.one(
+        "select contact_id, confirmed_at, confirmed_evidence from errands where id = %s", desk.errand
+    )
+    assert errand == {"contact_id": desk.shop, "confirmed_at": None, "confirmed_evidence": None}
+    assert desk.count("offers") == 0
 
 
 # ---- commit
