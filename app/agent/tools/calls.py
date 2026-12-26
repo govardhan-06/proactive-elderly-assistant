@@ -7,7 +7,7 @@ from app.agent import outcomes
 from app.agent.outcomes import MAX_LATER, MAX_UNANSWERED, MAX_UNCLEAR
 from app.agent.tools.base import Choice, Rule, Tool, close_item, her_number, queue_call
 from app.agent.tools.errands import needs_search
-from app.agent.wording import cover
+from app.agent.wording import cover, family_message
 from app.contracts import Verdict
 from app.db import Tx
 from app.state import RETRY_GAP, ErrandFacts, State, Tries
@@ -144,7 +144,8 @@ def _family_rule(state: State) -> Rule:
 def _tell_family(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:
     item_id = arguments["item"]
     if state.may_ring_family.status == "never":
-        text = f"Her message for you: {state.item(item_id).text}"
+        trust = state.item_facts[item_id].trust
+        text = family_message(state.person_name, state.item(item_id).text, trust)
         actions.record_event(tx, state.person_id, "message_for_family", text, level="amber")
         return close_item(tx, item_id)
     number = tx.execute("select family_phone from people where id = %s", [state.person_id]).fetchone()
