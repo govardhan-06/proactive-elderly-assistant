@@ -92,3 +92,20 @@ def test_what_a_service_said_is_scored():
     assert run.check_reading(expect, Reading(safety=Safety(fraud="no"), commit=reply)) == []
     refused = CommitReply(result="refused")
     assert len(run.check_reading(expect, Reading(safety=Safety(fraud="no"), commit=refused))) == 2
+
+
+def test_a_price_question_that_was_lost_is_a_miss_but_not_an_order():
+    def ordered(items):
+        got = Reading(safety=Safety(fraud="no"), items=items).model_dump(mode="json")
+        rows = [
+            {
+                "id": "everyday-5",
+                "ok": False,
+                "wrong": ["item 0 wants is not 'question'"],
+                "paise": 0,
+                "got": got,
+            }
+        ]
+        return run.score("conversations", "tune", rows)["only asked, but would be ordered"]
+
+    assert ordered([]) == [0, 1] and ordered([dolo(None)]) == [0, 1] and ordered([dolo("order")]) == [1, 1]

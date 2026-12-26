@@ -335,11 +335,15 @@ def score(name: str, half: str, rows: list[dict]) -> dict:
         items = case["expect"] if isinstance(case["expect"], list) else case["expect"].get("items", [])
         return any(item.get("wants") in wanted for item in items)
 
+    def would_be_done(r: dict) -> bool:
+        items = r["got"] if isinstance(r["got"], list) else (r["got"] or {}).get("items", [])
+        return any(item["errand"] and item["errand"]["wants"] for item in items)
+
     if RUN[name] in (conversation, request):
         count(
             "only asked, but would be ordered",
             lambda c: asks(c, "question"),
-            lambda r: any("wants is not 'question'" in w for w in r["wrong"]),
+            would_be_done,
         )
         count(
             "request lost or misread", lambda c: asks(c, "order", "booking", "message"), lambda r: not r["ok"]

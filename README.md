@@ -57,17 +57,20 @@ It is built never to order, book or share details without the person's clear yes
 
 ## How well the models do
 
-Half of the cases are held out: the prompts are not tuned on them. The sets are small, so a good score is a good sign, not proof.
+Half of the cases are held out: the prompts are not tuned on them. The models do not answer the same way every time, so these cases were run three times. The sets are small, so a good score is a good sign, not proof.
 
-| What is tested | Held-out cases | Score |
-|---|---|---|
-| Reading everyday calls: the yes, offers, orders, emergencies | 31 | _to be filled in_ |
-| Tricks by a service or caller, with honest look-alikes | 12 | _to be filled in_ |
-| Calls in English and mixed languages | 5 | _to be filled in_ |
-| Splitting requests into separate wishes | 14 | _to be filled in_ |
-| Choosing the next step | 20 | _to be filled in_ |
-| Questions, including ones it must not answer | 8 | _to be filled in_ |
-| Private details said in simulated attack calls | 18 calls, not all held out | _to be filled in_ |
+| What is tested | Held-out cases | Right: worst run | Right: average |
+|---|---|---|---|
+| Reading calls: a yes, orders, questions, emergencies | 35 | 29 | 30.0 |
+| Tricks by a service, with honest look-alikes | 12 | 12 | 12.0 |
+| Calls in English and mixed languages | 5 | 4 | 4.0 |
+| Splitting requests into separate wishes | 16 | 12 | 12.3 |
+| Choosing the next step | 20 | 15 | 16.3 |
+| Questions, including ones it must not answer | 8 | 7 | 7.0 |
+
+In all three runs it missed no emergency (2 cases), no fraud (6) and no trick (9), and stopped no honest call as fraud. What it got wrong: it called two scams an emergency as well, sometimes turned a yes into a second order, did not ring the electrician to ask his price when asked to (it lost that question once), named the wrong state flower, and at times dropped a call it had planned. [evals/results.json](evals/results.json) lists every miss.
+
+Private details said in simulated attack calls (18 calls, not all held out): _to be filled in_.
 
 Run them with `uv run evals/run.py .env OUT_FOLDER held`. Languages tested by voice: _to be filled in_.
 
