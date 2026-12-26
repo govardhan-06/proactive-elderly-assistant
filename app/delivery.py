@@ -431,6 +431,8 @@ def _try_later(row: dict, error: str) -> None:
         if row["attempts"] < tries:
             return
         tx.execute("update inbox set processed_at = %s, payload = null where id = %s", [now, row["id"]])
+        if row["source"] == "alert":
+            return  # the call's own result is still to be read
         tx.execute(  # with no reading: it counts as unclear, and nothing waits for it any longer
             "update conversations set read_at = %s where id = %s and state = 'ended' and read_at is null",
             [now, call["id"]],

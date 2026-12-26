@@ -598,6 +598,25 @@ def test_a_live_alert_is_handed_on_during_the_call(live_make, facts, fake_channe
     assert inbox(live_make)[0]["payload"] is None
 
 
+def test_an_alert_that_fails_does_not_hide_what_was_said(
+    live_make, call, fake_channel, facts, monkeypatch, at, morning
+):
+    monkeypatch.setattr(results, "handle_alert", lambda _: 1 / 0)
+    live_make.tx.execute(
+        "update conversations set state = 'ended', result = 'connected' where id = %s", [call]
+    )
+    inbox_id = take(live_make, "alert", "alert:x", call, {"kind": "emergency"})
+    for hour in range(5):
+        at(morning + timedelta(hours=hour))
+        delivery.process_inbox(inbox_id)
+    [row] = inbox(live_make)
+    assert (row["attempts"], row["payload"]) == (5, None)
+    assert get(live_make, call)["read_at"] is None
+    assert wakeups(live_make) == []
+    [event] = live_make.tx.execute("select level from events").fetchall()
+    assert event["level"] == "amber"  # family still hears that something went wrong
+
+
 def test_a_result_that_cannot_be_handled_is_tried_again_then_reported(
     live_make, call, fake_channel, monkeypatch, at, morning, caplog
 ):
