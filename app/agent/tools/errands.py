@@ -148,10 +148,9 @@ def open_errand(
         details["earlier_result"] = _result(errand_view(tx, after))
     contact = tx.execute("select used_at, source from contacts where id = %s", [contact_id]).fetchone()
     trusted = contact and (contact["used_at"] or contact["source"] in ("setup", "family"))
-    personal = draft.has_personal or (
-        errand_type is not None and mentions(request_text(errand_type, details), state.private)
-    )
     message = bool(errand_type) and "message" in errand_type.commits
+    # only a free message can carry something private; other kinds say their fixed fields and nothing else
+    personal = message and (draft.has_personal or mentions(request_text(errand_type, details), state.private))
     # her yes to "shall I call X and ask Y" counts only for exactly that X and Y
     confirmed = (
         draft.confirmed
@@ -172,7 +171,7 @@ def open_errand(
         "item_id": item_id,
         "reminder_id": reminder_id,
         "after_errand_id": after,
-        "has_personal": message and personal,
+        "has_personal": personal,
         "yes_first": message and (personal or draft.message),
         "started_by": started_by,
         "confirmed_at": clock.now() if confirmed else None,

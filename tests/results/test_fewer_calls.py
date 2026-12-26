@@ -41,6 +41,7 @@ class Story:
             details=details,
             contact_id=contact or self.desk.shop,
             confirmed=True,
+            has_personal=True,  # what 105B says of nearly every medicine
             yes_up_to=yes,
         )
         item = Item(type="errand", text="She wants more tablets", errand=draft)

@@ -221,6 +221,7 @@ def _question(errand: ErrandFacts, person: dict) -> dict[str, str]:
             "Say all of this first. Then ask: shall I go ahead?",
         ]
         return said | {"brief": " ".join(filter(None, lines)), "may_share": share}
+    new = errand.contact_is_new and not errand.contact_trusted
     asks = [field.ask for field in kind.fields if field.name in errand.missing]
     if errand.contact_id is None:
         who = f" for {contact}" if errand.contact_name else ""
@@ -231,7 +232,7 @@ def _question(errand: ErrandFacts, person: dict) -> dict[str, str]:
     lines = [
         f"About: {errand.goal}.",
         errand.unprompted and "The assistant is raising this by itself: ask first if she wants it.",
-        errand.contact_is_new and f"The number for {contact} is new. Tell her so, and ask if it is right.",
+        new and f"The number for {contact} is new. Tell her so, and ask if it is right.",
         *asks,
         earlier and f"They will also be told: {earlier}.",
         f"Then ask: shall I call {contact} and {'pass on' if errand.yes_first else 'ask about'} this:"
