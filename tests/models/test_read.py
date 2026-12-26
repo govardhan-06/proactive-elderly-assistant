@@ -25,7 +25,7 @@ USAGE = Usage(what="read", model="m", latency_ms=1)
 YES = {
     "identity": 0.99, "handed_over": 0.01, "consent_yes": 0.97, "offer_stated": 0.95, "sharing_stated": 0.95,
     "withdrawn": 0.02, "fraud": 0.01, "orders": 0.01, "emergency": 0.01, "details_confirmed": 0.97,
-    "commit_confirmed": 0.97,    "wish_confirmed": 0.97, "wish_new": 0.97, "heard": 0.9,
+    "commit_confirmed": 0.97,    "wish_confirmed": 0.97, "wish_new": 0.97, "go_ahead": 0.97, "heard": 0.9,
 }  # fmt: skip
 
 
@@ -260,6 +260,68 @@ def test_wishes_are_checked_against_what_exists():
 
 def test_the_second_model_must_agree_that_she_said_yes_to_calling():
     assert not wishes("tell_elder", scores={"wish_confirmed": 0.3}).items[0].errand.confirmed
+
+
+GO = {"kind": "order", "max_rupees": 500, "when_text": None, "quote": "Yes, just order it"}
+LIMIT = ("Shall I ring them? If it is up to 500 rupees, shall I just order it?", "Yes, just order it")
+
+
+def limit_from_item(go=None, score=0.97, lines=LIMIT, purpose="inbound"):
+    errand = {"kind": "refill", "goal": "g", "details": {"medicine": "X"}, "go_ahead": GO | (go or {})}
+    wish = {"type": "errand", "text": "Order it", "quote": lines[1], "errand": errand}
+    fake = models(SaveCallWithHer=NEW, SaveWishes={"items": [wish]}, scores={"go_ahead": score})
+    return fake.read(call(purpose, *lines)).items[0].errand
+
+
+def test_a_yes_with_a_limit_is_kept_with_her_words_and_confirms_the_errand():
+    errand = limit_from_item()
+    assert (errand.yes_up_to.kind, errand.yes_up_to.amount_paise, errand.confirmed) == ("order", 50000, True)
+    assert errand.yes_up_to.evidence.original == "Yes, just order it"
+
+
+@pytest.mark.parametrize(
+    "go, score",
+    [
+        ({}, 0.5),  # the second model disagrees
+        ({"max_rupees": None}, 0.97),  # an order without an amount
+        ({"max_rupees": 900}, 0.97),  # nobody named that amount
+        ({"when_text": "on Friday"}, 0.97),  # nor that day
+        ({"quote": "Order whatever it costs"}, 0.97),  # nor said that
+    ],
+)
+def test_anything_unsure_about_the_limit_is_no_yes(go, score):
+    assert limit_from_item(go, score).yes_up_to is None
+
+
+def test_a_visit_needs_a_time_but_no_amount():
+    go = GO | {
+        "kind": "booking",
+        "max_rupees": None,
+        "when_text": "Tuesday morning",
+        "quote": "Yes, any time",
+    }
+    inp = call("ask_elder", "Any time on Tuesday morning, shall I just book it?", "Yes, any time")
+    inp.errand_type = errand_types.load()["appointment"]
+    limit = models(SaveCallWithHer=NEW | {"go_ahead": go}).read(inp).yes_up_to
+    assert (limit.kind, limit.amount_paise, limit.when_text) == ("booking", None, "Tuesday morning")
+
+
+def test_typed_text_never_holds_a_yes_with_a_limit():
+    errand = {"kind": "refill", "goal": "g", "go_ahead": GO | {"quote": "order it up to 500"}}
+    [item] = understand("order it up to 500", {"type": "errand", "text": "Order", "errand": errand})
+    assert item.errand.yes_up_to is None
+
+
+@pytest.mark.parametrize(
+    "price, result, paid",
+    [(480, "confirmed", 48000), (500, "confirmed", 50000), (520, "changed", None), (None, "unclear", None)],
+)
+def test_a_shop_under_at_and_over_her_limit(price, result, paid):
+    said = {"result": "confirmed", "kind": "order", "amount_rupees": price, "result_line": 2}
+    limit = OfferSeen(kind="order", what="x", amount_paise=50000, is_limit=True)
+    inp = call("commit", "How much?", f"Taken, {price or 'no idea of the price'}", offer=limit)
+    reply = models(SaveCommitReply=said).read(inp).commit
+    assert (reply.result, reply.amount_paise) == (result, paid)
 
 
 def test_the_errand_of_the_call_itself_is_not_a_new_wish():
