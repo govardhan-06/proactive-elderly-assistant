@@ -41,6 +41,7 @@ NOTHING_DONE = {
 NEWS_RULE = (
     "Say how it went in your first sentence, with the price and the time if there are any."
     " You already have what they asked for, so never ask for it again."
+    " If they ask about money: they or their family pay when it comes. You never pay or promise to."
 )
 
 
