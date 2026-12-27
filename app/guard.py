@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from app import clock, providers
-from app.config import settings
+from app.config import DEMO_SHOPS, settings
 from app.contracts import Purpose, Verdict
 from app.db import FOREVER, Tx
 from app.numbers import BadNumber, normal_number
@@ -86,10 +86,12 @@ def may_contact(
             return Verdict(status="not_now", reason=reason, until=until)
 
     if tx.execute(
-        "select 1 from conversations where other_number = %(number)s and purpose <> 'inbound'"
+        "select 1 from conversations where purpose <> 'inbound' and"
+        " case when %(rings)s <> '' and other_number like %(demo)s then %(rings)s else other_number end"
+        " = %(rung)s"
         " and state in ('queued', 'starting', 'active') and id is distinct from %(self)s::bigint"
         " and (purpose <> 'hello' or state <> 'queued')",
-        ids,
+        ids | {"rings": settings.demo_shop_phone, "demo": f"{DEMO_SHOPS}%", "rung": settings.rings(number)},
     ).fetchone():
         return Verdict(status="not_now", reason="another call to that number is waiting or running")
     return Verdict(status="yes")
@@ -99,7 +101,7 @@ def _never(tx: Tx, ids: dict, purpose: Purpose, person: dict, red_alert: bool) -
     number = ids["number"]
     if number == settings.sarvam_phone_number:
         return "that is our own number"
-    if settings.dial_mode == "test_phones" and number not in settings.test_phones.split(","):
+    if settings.dial_mode == "test_phones" and settings.rings(number) not in settings.test_phones.split(","):
         return "not one of the test phones"
     if purpose in ("ask_elder", "tell_elder"):
         if number != person["phone"]:

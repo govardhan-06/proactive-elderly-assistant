@@ -112,6 +112,22 @@ def test_never_outside_test_phones(tx, her, monkeypatch):
     assert (verdict.status, verdict.reason) == ("never", "not one of the test phones")
 
 
+def test_a_made_up_shop_rings_the_demo_phone_and_one_at_a_time(tx, make, her, monkeypatch):
+    shops = ["+912000000001", "+912000000002"]
+    for shop in shops:
+        make.contact(her, phone=shop)
+    monkeypatch.setattr(settings, "dial_mode", "test_phones")
+    monkeypatch.setattr(settings, "test_phones", SHOP)
+    assert may_contact(tx, her, shops[0], "commit").status == "never"
+    monkeypatch.setattr(settings, "demo_shop_phone", SHOP)
+    assert settings.rings(shops[0]) == SHOP and settings.rings(FAMILY) == FAMILY
+    assert may_contact(tx, her, shops[0], "commit").status == "yes"
+    make.row("conversations", person_id=her, purpose="tell_elder", other_number=shops[0], state="active")
+    assert may_contact(tx, her, shops[1], "commit").status == "not_now"  # the same phone would ring
+    monkeypatch.setattr(settings, "dial_mode", "open")
+    assert settings.rings(shops[0]) == shops[0]
+
+
 # ---- not now, with a time ----
 
 

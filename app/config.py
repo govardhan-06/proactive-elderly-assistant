@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.numbers import BadNumber, normal_number
 
+DEMO_SHOPS = "+9120000000"  # and two digits: no real number starts with a 0 after its area code
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -19,6 +21,7 @@ class Settings(BaseSettings):
 
     dial_mode: Literal["fake", "test_phones", "open"] = "fake"
     test_phones: str = ""  # comma-separated; kept as +91 numbers
+    demo_shop_phone: str = ""  # one of TEST_PHONES: it rings for every made-up shop of scripts/demo_shops.py
     max_spend_rs_per_day: int = 300  # all people together
     call_hours: str = "08:00-21:00"  # in the person's timezone
     clock_offset_hours: float = 0
@@ -52,13 +55,18 @@ class Settings(BaseSettings):
             raise ValueError("CALL_HOURS must look like 08:00-21:00 and end after it starts")
         return value
 
-    @field_validator("sarvam_phone_number", "test_phones")
+    @field_validator("sarvam_phone_number", "test_phones", "demo_shop_phone")
     @classmethod
     def _phones_are_real(cls, value: str, info: ValidationInfo) -> str:
         try:
             return ",".join(normal_number(phone) for phone in value.split(",") if phone.strip())
         except BadNumber as error:
             raise ValueError(f"{info.field_name.upper()}: {error}") from None
+
+    def rings(self, number: str) -> str:
+        """The phone that really rings for a number."""
+        demo = self.dial_mode == "test_phones" and self.demo_shop_phone
+        return self.demo_shop_phone if demo and number.startswith(DEMO_SHOPS) else number
 
     @model_validator(mode="after")
     def _real_clock_for_real_calls(self):

@@ -72,6 +72,16 @@ def test_a_call_is_placed_once(live_make, call, fake_channel, morning):
     assert (out.variables["purpose"], out.variables["known_facts"]) == ("tell_elder", "her facts")
 
 
+def test_a_made_up_shop_is_never_dialled_itself(live_make, commit, fake_channel, monkeypatch):
+    monkeypatch.setattr(settings, "dial_mode", "test_phones")
+    monkeypatch.setattr(settings, "test_phones", "+919000000009")
+    monkeypatch.setattr(settings, "demo_shop_phone", "+919000000009")
+    live_make.tx.execute("update contacts set phone = '+912000000001'")
+    live_make.tx.execute("update conversations set other_number = '+912000000001' where id = %s", [commit])
+    delivery.deliver(commit)
+    assert [out.to_number for out in fake_channel.sent] == ["+919000000009"]
+
+
 def test_the_guard_is_asked_about_the_newest_reminder_a_person_set(
     live_make, person, call, fake_channel, monkeypatch, morning
 ):

@@ -161,7 +161,7 @@ def _prepare(call: dict, build: Callable[[db.Tx, int], Outgoing]) -> Outgoing:
             update={
                 "ref": call["ref"],
                 "agent": "connector" if call["purpose"] in TO_SERVICES else "elder",
-                "to_number": call["other_number"],
+                "to_number": settings.rings(call["other_number"]),
                 "variables": out.variables | fixed,
                 "webhook_token": secrets.token_urlsafe(32),
             }
@@ -199,7 +199,7 @@ def look_up(conversation_id: int) -> None:
             result = channels.get_channel().lookup(call["ref"], call["created_at"])
         except Exception as error:
             log.warning("looking up conversation %s failed: %s", conversation_id, _describe(error))
-    if result is not None and result.other_number == call["other_number"]:
+    if result is not None and result.other_number == settings.rings(call["other_number"]):
         _take_in(call, result)
     elif call["lookups"] + 1 >= LOOKUPS:
         _give_up(call)
