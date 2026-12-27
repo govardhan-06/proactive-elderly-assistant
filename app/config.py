@@ -9,6 +9,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.numbers import BadNumber, normal_number
 
 DEMO_SHOPS = "+9120000000"  # and two digits: no real number starts with a 0 after its area code
+# no secret: anybody may look at the family of scripts/demo_family.py
+DEMO_LOGIN, DEMO_PASSWORD = "demo", "sahai-demo"
 
 
 class Settings(BaseSettings):

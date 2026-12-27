@@ -14,7 +14,7 @@ from fastapi import Depends, Form, HTTPException, Request, Response
 from itsdangerous import BadSignature, URLSafeSerializer
 
 from app import clock, db
-from app.config import settings
+from app.config import DEMO_LOGIN, settings
 
 log = logging.getLogger(__name__)
 
@@ -190,6 +190,18 @@ def family_form(session: Annotated[dict, Depends(family)], csrf: Annotated[str, 
     if not token_matches(session, csrf):
         raise _go("/?said=old_page")
     return session
+
+
+def demo_only_looks(request: Request) -> None:
+    """Before every form on the site: the demo family's login changes nothing. Providers and the operator have
+    logins of their own, so a browser that also looks at the demo keeps those."""
+    if request.method != "POST" or request.url.path.startswith(("/logout", "/provider/", "/operator/")):
+        return
+    if session := signed_in(request, "family"):
+        with db.transaction() as tx:
+            row = tx.execute("select family_login from people where id = %s", [session["id"]]).fetchone()
+        if row and row["family_login"] == DEMO_LOGIN:
+            raise _go("/?said=demo")
 
 
 def provider(request: Request) -> dict:

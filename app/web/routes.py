@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from psycopg.errors import UniqueViolation
 
 from app import actions, clock, db, providers
-from app.config import settings
+from app.config import DEMO_LOGIN, DEMO_PASSWORD, settings
 from app.contracts import MemoryDraft, ModelUnavailable, ReminderDraft
 from app.models import prescription
 from app.numbers import BadNumber, normal_number
@@ -58,12 +58,13 @@ SAID = {  # shown once after a form; the address only carries the name
     "stopped": "Stopped. No new call is placed. A call that is already going on is not cut off.",
     "started": "Calls have started again. Waiting work continues now.",
     "gone": "That was already finished or cancelled. Nothing was changed.",
+    "demo": "This is a demo family, so nothing can be changed here. Log out and sign up to try it yourself.",
     "old_page": "That page was out of date. Nothing was changed. Please try again.",
 }
 HOME = {"family": "/", "provider": "/provider"}
 TOO_FAST = "Too many tries. Please wait {} seconds and try again."
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(auth.demo_only_looks)])
 templates = Jinja2Templates(FOLDER / "templates")
 templates.env.filters |= {
     "hide_numbers": words.hide_numbers,
@@ -184,7 +185,10 @@ def log_out(session: FamilyForm):
 
 
 def _login_page(request: Request, who: auth.Who, problem: str = "", status_code: int = 200) -> HTMLResponse:
-    return _open_form(request, "login", who, problem, status_code, who=who)
+    with db.transaction() as tx:
+        demo = tx.execute("select 1 from people where family_login = %s", [DEMO_LOGIN]).fetchone()
+    demo = demo and (DEMO_LOGIN, DEMO_PASSWORD)
+    return _open_form(request, "login", who, problem, status_code, who=who, demo=demo)
 
 
 def _open_form(
@@ -562,6 +566,7 @@ def _reminder(tz: ZoneInfo, text: str, at: str, repeat: str, ends_on: str) -> Re
 # ---- medicines from a photo
 LARGEST_PHOTO = 10 * 1024 * 1024
 PHOTOS_A_DAY = 10  # for one person, as each one costs money
+PHOTOS_A_DAY_FOR_ALL = 60
 BY_HAND = " You can also type it in here."
 MEDICINE = {  # what each answer is called in a message, and how long it may be
     "name": ("the name of the medicine", 60),
@@ -578,7 +583,7 @@ def read_photo(request: Request, session: FamilyForm, photo: Annotated[UploadFil
     data = photo.file.read(LARGEST_PHOTO + 1) if photo else b""
     problem = _photo_problem(data)
     if not problem and (reserved := _reserve_photo(session["id"])) is None:
-        problem = f"{PHOTOS_A_DAY} photos were read today, which is the most for one day."
+        problem = "No more photos can be read today."
     if not problem:
         try:
             found, usage = prescription.read(data)
@@ -599,11 +604,13 @@ def _reserve_photo(person_id: int) -> int | None:
     today = now.astimezone(ZoneInfo("Asia/Kolkata")).replace(hour=0, minute=0, second=0, microsecond=0)
     with db.transaction() as tx:
         db.lock_person(tx, person_id)
+        tx.execute("select pg_advisory_xact_lock(hashtext('photos'))")  # two people at once count one by one
         read = tx.execute(
-            "select count(*) as n from usage where person_id = %s and model = %s and created_at >= %s",
+            "select count(*) as by_all, count(*) filter (where person_id = %s) as by_them from usage"
+            " where model = %s and created_at >= %s",
             [person_id, prescription.MODEL, today],
-        ).fetchone()["n"]
-        if read >= PHOTOS_A_DAY:
+        ).fetchone()
+        if read["by_them"] >= PHOTOS_A_DAY or read["by_all"] >= PHOTOS_A_DAY_FOR_ALL:
             return None
         return tx.execute(
             "insert into usage (person_id, what, model, latency_ms, cost_paise, created_at)"

@@ -211,7 +211,8 @@ def test_a_block_covers_every_number_they_had_and_nobody_can_join_with_one(town,
     assert may_ring(town, town.betty, own) == "never"
 
 
-def test_a_reported_number_stays_stopped_for_that_family_when_it_is_saved_again(town):
+def test_a_reported_number_stays_stopped_for_that_family_when_it_is_saved_again(town, at):
+    at("2027-01-10 11:00")
     provider = town.electrician("Biju")
     contact = town.next_for(town.anna)[1]
     number = town.anna.one("select phone from contacts where id = %s", contact)
