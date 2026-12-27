@@ -10,6 +10,7 @@
 <script src="/static/page.js" defer></script>
 </head>
 <body>
-{% block body %}{% endblock %}
+{% if only_test_phones() %}<p class="demo">This is a demo. It rings only our own test phones, so please don’t enter real details.</p>
+{% endif %}{% block body %}{% endblock %}
 </body>
 </html>

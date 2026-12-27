@@ -77,6 +77,7 @@ templates.env.globals |= {
     "brand_local": words.NAME_LOCAL,
     "for_people": words.FOR_PEOPLE,
     "for_services": words.FOR_SERVICES,
+    "only_test_phones": lambda: settings.dial_mode == "test_phones",
     "our_number": lambda: words.readable(settings.sarvam_phone_number),
     "kinds": {kind: label for kind, (label, _) in providers.KINDS.items()},
 }
@@ -185,10 +186,13 @@ def log_out(session: FamilyForm):
 
 
 def _login_page(request: Request, who: auth.Who, problem: str = "", status_code: int = 200) -> HTMLResponse:
+    return _open_form(request, "login", who, problem, status_code, who=who, demo=_demo_login())
+
+
+def _demo_login() -> tuple[str, str] | None:
     with db.transaction() as tx:
-        demo = tx.execute("select 1 from people where family_login = %s", [DEMO_LOGIN]).fetchone()
-    demo = demo and (DEMO_LOGIN, DEMO_PASSWORD)
-    return _open_form(request, "login", who, problem, status_code, who=who, demo=demo)
+        found = tx.execute("select 1 from people where family_login = %s", [DEMO_LOGIN]).fetchone()
+    return (DEMO_LOGIN, DEMO_PASSWORD) if found else None
 
 
 def _open_form(
@@ -449,7 +453,7 @@ def front_page(request: Request):
     if session is None:
         if auth.signed_in(request, "provider"):
             return RedirectResponse(HOME["provider"], 303, HEADERS)
-        return show(request, "front")
+        return _open_form(request, "front", "family", demo=_demo_login())
     with db.transaction() as tx:
         return person_page(request, session, "now", tx)
 
