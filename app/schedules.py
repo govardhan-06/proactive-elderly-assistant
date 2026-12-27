@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from psycopg import errors
 
 from app import actions, clock, db, guard, providers
+from app.config import DEMO_LOGIN
 from app.db import Tx
 
 REVIEW_AT = time(9)
@@ -80,13 +81,16 @@ def _fire(person_id: int, reminder_id: int) -> None:
     with db.transaction() as tx:
         db.lock_person(tx, person_id)
         reminder = tx.execute(
-            "select r.*, p.timezone from reminders r join people p on p.id = r.person_id"
+            "select r.*, p.timezone, p.family_login from reminders r join people p on p.id = r.person_id"
             " where r.id = %s and r.active and r.next_at <= %s",
             [reminder_id, now],
         ).fetchone()
         if reminder is None:
             return
         fired, following = _last_and_next(reminder, now)
+        if reminder["family_login"] == DEMO_LOGIN:  # nobody to ring, so no alert that nobody answered
+            tx.execute("update reminders set next_at = %s where id = %s", [following, reminder_id])
+            return
         if reminder["pending_since"] or fired != reminder["next_at"]:
             _missed(tx, reminder, "A reminder came round again before the last one was heard.")
         tx.execute(
@@ -293,7 +297,9 @@ def _daily_reviews() -> None:
     now = clock.now()
     with db.transaction() as tx:
         for person in tx.execute(  # a paused person gets no pile of old reviews when the pause ends
-            "select id, timezone from people where paused_until is null or paused_until <= %s", [now]
+            "select id, timezone from people where (paused_until is null or paused_until <= %s)"
+            " and family_login is distinct from %s",
+            [now, DEMO_LOGIN],
         ).fetchall():
             local = now.astimezone(ZoneInfo(person["timezone"]))
             if local.time() >= REVIEW_AT:

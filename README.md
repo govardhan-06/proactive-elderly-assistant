@@ -63,6 +63,8 @@ uv run pytest                 # free: fake phone, fake models
 
 For a demo, `uv run --env-file .env python -m scripts.demo_shops` adds 32 made-up shops. Their numbers cannot exist: every call to them rings `DEMO_SHOP_PHONE`, and whoever answers plays the shop.
 
+For visitors, `uv run --env-file .env python -m scripts.demo_family` adds a made-up family with finished requests, which anybody can look at and nobody can change. The login page then says how to log in. Run it again to give it fresh dates.
+
 `DIAL_MODE` decides who can be rung: `fake` (the default) nobody, `test_phones` only the numbers in `TEST_PHONES`, `open` anyone the rules allow. Real calls also need the two voice agents and a public address: see [voice_agents/README.md](voice_agents/README.md).
 
 ## Safety

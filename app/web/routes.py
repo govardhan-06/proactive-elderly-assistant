@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from psycopg.errors import UniqueViolation
 
 from app import actions, clock, db, providers
-from app.config import settings
+from app.config import DEMO_LOGIN, DEMO_PASSWORD, settings
 from app.contracts import MemoryDraft, ModelUnavailable, ReminderDraft
 from app.models import prescription
 from app.numbers import BadNumber, normal_number
@@ -58,12 +58,13 @@ SAID = {  # shown once after a form; the address only carries the name
     "stopped": "Stopped. No new call is placed. A call that is already going on is not cut off.",
     "started": "Calls have started again. Waiting work continues now.",
     "gone": "That was already finished or cancelled. Nothing was changed.",
+    "demo": "This is a demo family, so nothing can be changed here. Log out and sign up to try it yourself.",
     "old_page": "That page was out of date. Nothing was changed. Please try again.",
 }
 HOME = {"family": "/", "provider": "/provider"}
 TOO_FAST = "Too many tries. Please wait {} seconds and try again."
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(auth.demo_only_looks)])
 templates = Jinja2Templates(FOLDER / "templates")
 templates.env.filters |= {
     "hide_numbers": words.hide_numbers,
@@ -184,7 +185,10 @@ def log_out(session: FamilyForm):
 
 
 def _login_page(request: Request, who: auth.Who, problem: str = "", status_code: int = 200) -> HTMLResponse:
-    return _open_form(request, "login", who, problem, status_code, who=who)
+    with db.transaction() as tx:
+        demo = tx.execute("select 1 from people where family_login = %s", [DEMO_LOGIN]).fetchone()
+    demo = demo and (DEMO_LOGIN, DEMO_PASSWORD)
+    return _open_form(request, "login", who, problem, status_code, who=who, demo=demo)
 
 
 def _open_form(
