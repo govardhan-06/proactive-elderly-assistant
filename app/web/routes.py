@@ -688,7 +688,12 @@ def _save_medicine(tx: db.Tx, person_id: int, now: datetime, row: dict) -> None:
         data={name: value for name, value in data.items() if value},
         due_on=now.date() + timedelta(days=int(row["days_left"])) if row["days_left"] else None,
     )
-    actions.add_memory(tx, person_id, supply, source="family")
+    saved = actions.add_memory(tx, person_id, supply, source="family")
+    if supply.due_on:  # it may run out before tomorrow's daily look
+        tx.execute(
+            "insert into wakeups (person_id, reason, dedupe_key, due_at) values (%s, 'daily_review', %s, %s)",
+            [person_id, f"supply:{saved}", clock.now()],
+        )
     if row["remind_at"]:
         at = datetime.combine(now.date(), time.fromisoformat(row["remind_at"]), now.tzinfo)
         at += timedelta(days=at <= now)

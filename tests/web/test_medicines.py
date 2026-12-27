@@ -191,3 +191,14 @@ def test_text_in_the_photo_is_only_text_and_every_control_has_a_name(her, page, 
     assert all(a.get("id") in found.labels for tag, a, _ in found.controls if tag == "input")
     ids = [a["id"] for _, a, _ in found.controls if a.get("id")]
     assert len(ids) == len(set(ids))
+
+
+def test_a_medicine_that_runs_out_soon_is_looked_at_right_away(her, page):
+    def saves(**typed):
+        page.post("/medicines", data={"csrf": page.token()} | TYPED | typed)
+        return her.one(
+            "select count(*) from wakeups where person_id = %s and reason = 'daily_review'", her.her
+        )
+
+    assert saves(days_left="") == 0
+    assert saves(days_left="2") == 1

@@ -8,7 +8,9 @@ import pytest
 
 from app import actions, clock, errand_types
 from app.agent import loop
+from app.config import settings
 from app.contracts import Answer, Change, Item, ModelUnavailable, Usage
+from scripts import demo_shops
 from tests.agent.phone import USAGE, sensible
 from tests.agent.world import World
 
@@ -337,3 +339,84 @@ def test_an_order_nobody_answered_is_unreachable(live):
     live.w.new_wake("conversation_ended")
     live.answer("tell_elder")
     assert live.w.one("select outcome from errands") == "unreachable"
+
+
+@pytest.fixture
+def town(live, monkeypatch):
+    """Several made-up shops that all ring one phone, and what she asked for in one call."""
+    monkeypatch.setattr(settings, "dial_mode", "test_phones")
+    monkeypatch.setattr(settings, "test_phones", f"+919100000001,{live.w.phone}")
+    monkeypatch.setattr(settings, "demo_shop_phone", "+919100000001")
+    live.tx.execute("update people set area = 'Kochi' where id = %s", [live.w.her])
+    assert demo_shops.add(live.tx) == demo_shops.add(live.tx) + sum(map(len, demo_shops.SHOPS.values()))
+
+    def asks(*drafts):
+        first = live.w.errand_item(phone=True, **drafts[0])
+        request = live.w.one("select request_id from items where id = %s", first)
+        for draft in drafts[1:]:
+            live.w.errand_item(columns={"request_id": request}, **draft)
+        live.w.new_wake()
+
+    live.asks = asks
+    return live
+
+
+BULBS = {"kind": "general", "goal": "Buy two bulbs", "details": {"request": "two LED bulbs"}}
+FAN = {"kind": "general", "goal": "Repair the fan", "details": {"request": "the fan is not turning"}}
+FAN |= {"wants": "booking"}
+RICE = {"kind": "grocery", "goal": "Buy rice", "details": {"items": "5 kg rice"}}
+
+
+def test_two_things_from_one_place_are_one_call_to_it_and_one_call_back(town):
+    town.asks(BULBS, FAN)
+    town.answer("commit", commit={"result": "confirmed"})
+    brief = town.rang[0][1]["brief"]
+    assert "two LED bulbs; the fan is not turning" in brief
+    town.answer("tell_elder")
+    assert "two LED bulbs" in town.rang[1][1]["brief"] and "fan" in town.rang[1][1]["brief"]
+    town.quiet()
+    assert len(town.rang) == 2 and town.w.one("select count(*) from errands") == 1
+
+
+def test_things_from_different_places_are_a_call_each_and_still_one_call_back(town):
+    town.asks(RICE, BULBS)
+    town.answer("commit", commit={"result": "confirmed"})
+    town.answer("commit", commit={"result": "confirmed"})
+    assert {out["speaking_to"] for _, out in town.rang} == {
+        "Morning Basket Supermarket",
+        "Bright Spark Electricals",
+    }
+    town.answer("tell_elder")
+    assert "rice" in town.rang[2][1]["brief"] and "bulbs" in town.rang[2][1]["brief"]
+    town.quiet()
+    assert len(town.rang) == 3
+
+
+def test_when_nobody_does_one_thing_it_is_told_with_the_rest_and_not_before(town):
+    town.tx.execute("delete from providers where kind = 'groceries'")
+    town.asks(RICE, BULBS)
+    town.answer("commit", commit={"result": "confirmed"})
+    town.answer("tell_elder")
+    assert "Sorry, there is no shop" in town.rang[1][1]["brief"] and "bulbs" in town.rang[1][1]["brief"]
+    town.quiet()
+
+
+def test_news_does_not_wait_for_ever_for_a_shop_that_does_not_answer(town):
+    town.tx.execute("delete from providers where kind = 'groceries'")
+    town.asks(RICE, BULBS)
+    town.missed("commit")
+    town.at(clock.now() + timedelta(minutes=30))
+    town.run()
+    waiting = town.tx.execute("select purpose from conversations where state = 'queued'").fetchall()
+    assert "tell_elder" in [call["purpose"] for call in waiting]
+
+
+def test_a_medicine_that_runs_out_is_raised_first_by_us_and_ordered_on_a_yes(town):
+    town.w.supply(2)
+    town.w.new_wake("daily_review")
+    town.answer("ask_elder", reaction="yes", details_confirmed=True)
+    assert "You noticed this yourself" in town.rang[0][1]["brief"] and "Mednol" in town.rang[0][1]["brief"]
+    town.answer("commit", commit={"result": "confirmed"})
+    assert town.rang[1][1]["speaking_to"] == "Blue Lane Pharmacy"
+    town.answer("tell_elder")
+    town.quiet()
