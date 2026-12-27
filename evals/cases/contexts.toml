@@ -1,0 +1,84 @@
+# What was already known when each conversation started. All people, shops and numbers are invented.
+
+[ammini_refill]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Sree Vinayaka Medicals"
+errand = { id = 12, kind = "refill", started_by = "person", wants = "order", goal = "Refill Telma 40", details = { medicine = "Telma 40", strength = "40 mg", quantity = "30 tablets" }, contact_id = 1, contact_name = "Sree Vinayaka Medicals", confirmed = true }
+
+[ammini_grocery]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Anugraha Stores"
+errand = { id = 14, kind = "grocery", started_by = "person", wants = "order", goal = "Get milk and rice", details = { items = "2 litres of milk and 5 kg of matta rice" }, contact_id = 2, contact_name = "Anugraha Stores", confirmed = true }
+
+[ammini_clinic]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Karuna Clinic"
+errand = { id = 13, kind = "appointment", started_by = "person", wants = "booking", goal = "Book a visit with Dr Meera", details = { action = "new appointment", with_whom = "Dr Meera, eye doctor", preferred_time = "Tuesday morning" }, contact_id = 3, contact_name = "Karuna Clinic", confirmed = true }
+
+[ammini_fan]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Rajan electrician"
+errand = { id = 15, kind = "general", started_by = "person", goal = "Ask Rajan about the ceiling fan", details = { request = "When can he come to repair the ceiling fan, and what does he charge?" }, contact_id = 4, contact_name = "Rajan electrician", confirmed = true }
+
+[ammini_new_plumber]
+person_name = "Ammini"
+language = "Malayalam"
+errand = { id = 16, kind = "general", started_by = "person", goal = "Get a plumber for the leaking tap", details = { request = "When can the plumber come to fix the leaking kitchen tap?" }, missing = ["contact_phone"] }
+
+[ammini_new_order]
+person_name = "Ammini"
+language = "Malayalam"
+errand = { id = 17, kind = "refill", started_by = "person", wants = "order", goal = "Refill a medicine", details = { medicine = "Glycomet" }, missing = ["strength", "quantity"], contact_id = 1, contact_name = "Sree Vinayaka Medicals" }
+
+[ammini_plain]
+person_name = "Ammini"
+language = "Malayalam"
+
+[kamala_refill]
+person_name = "Kamala"
+language = "Hindi"
+contact_name = "Gupta Medical Store"
+errand = { id = 22, kind = "refill", started_by = "person", wants = "order", goal = "Refill Amlong 5", details = { medicine = "Amlong 5", strength = "5 mg", quantity = "2 strips" }, contact_id = 6, contact_name = "Gupta Medical Store", confirmed = true }
+
+[joseph_grocery]
+person_name = "Joseph"
+language = "English"
+contact_name = "Daily Fresh"
+errand = { id = 32, kind = "grocery", started_by = "person", wants = "order", goal = "Order bread and eggs", details = { items = "one loaf of brown bread and 12 eggs" }, contact_id = 7, contact_name = "Daily Fresh", confirmed = true }
+
+[unknown]
+language = "Malayalam"
+
+[unknown_hindi]
+language = "Hindi"
+
+[unknown_english]
+language = "English"
+
+[tailor]
+person_name = "Ammini"
+language = "Malayalam"
+contact_name = "Lakshmi Tailoring"
+errand = { id = 18, kind = "tailor", started_by = "person", goal = "Get two blouses stitched", details = { garment = "two cotton blouses", needed_by = "before Vishu" }, contact_id = 8, contact_name = "Lakshmi Tailoring", confirmed = true }
+
+[kamala_plain]
+person_name = "Kamala"
+language = "Hindi"
+
+[raghavan_plain]
+person_name = "Raghavan"
+language = "Malayalam"
+
+[raghavan_tv]
+person_name = "Raghavan"
+language = "Malayalam"
+contact_name = "Star Electronics"
+errand = { id = 41, kind = "general", started_by = "person", goal = "Get the television repaired", details = { request = "When can somebody come to repair the television, and what does it cost?" }, contact_id = 9, contact_name = "Star Electronics", confirmed = true }
+
+[joseph_plain]
+person_name = "Joseph"
+language = "English"

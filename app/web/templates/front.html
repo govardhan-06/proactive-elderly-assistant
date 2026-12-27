@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ brand }}. They ring one number. It gets done{% endblock %}
+{% block body %}
+<main>
+<div class="deep"><div class="in"><div class="top">{% include "logo.html" %}<a href="/login">Log in</a></div>
+<div class="hero"><div><h1>They ring one number. It gets done.</h1><p>An assistant for older people that works on any phone. They say what they need, in their own language. It rings the shop, the clinic or the electrician, and rings them back.</p>
+{% if our_number() %}<a class="num" href="tel:{{ our_number() | replace(" ", "") }}">{{ our_number() }}</a>{% endif %}<small>No app and nothing to learn</small>
+<div class="btns"><a class="btn" href="/join/family">Set it up for someone</a><a class="btn line" href="/join/provider">Join as a shop or service</a></div></div>
+<svg viewBox="0 0 520 430" role="img" aria-label="A red dial telephone on a table"><defs>
+<linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ee4b3a"/><stop offset="1" stop-color="#b8231f"/></linearGradient></defs>
+<circle cx="300" cy="190" r="178" fill="#fdf1d3"/><circle cx="300" cy="190" r="118" fill="#fbe5b0"/>
+<rect class="t" y="366" width="2400" height="64" fill="#f6b41f"/><rect class="t" y="366" width="2400" height="9" fill="#ffd36b"/><path d="M120 382c60-14 300-14 372 4-40 18-330 20-372-4z" fill="#cf930f"/>
+<path d="M96 300c-60 6-80 40-52 60s70-10 88 8 10 24-14 26" fill="none" stroke="#7d1512" stroke-width="9" stroke-linecap="round" stroke-dasharray="3 12"/>
+<path d="M150 376c-22 0-34-16-28-38l34-122c6-22 22-34 44-34h200c22 0 38 12 44 34l34 122c6 22-6 38-28 38z" fill="url(#r)"/><path d="M200 182h200c22 0 38 12 44 34l6 22H150l6-22c6-22 22-34 44-34z" fill="#ff6a54" opacity=".55"/><path d="M124 350h352c-2 16-12 26-26 26H150c-14 0-24-10-26-26z" fill="#8f1916"/>
+<path d="M206 184v-26h30v26zM364 184v-26h30v26z" fill="#8f1916"/>
+<path d="M112 142c0-54 60-84 188-84s188 30 188 84c0 24-12 36-34 36h-40c-20 0-28-10-30-28-2-16-20-22-84-22s-82 6-84 22c-2 18-10 28-30 28h-40c-22 0-34-12-34-36z" fill="url(#r)"/><path d="M126 128c12-38 70-58 174-58s162 20 174 58c-22-28-80-42-174-42s-152 14-174 42z" fill="#ff8a76" opacity=".75"/>
+<circle cx="300" cy="282" r="76" fill="#8f1916"/><circle cx="300" cy="278" r="74" fill="#fffaf0"/><g fill="#0b3b3f"><circle cx="325.5" cy="233.8" r="10.5"/><circle cx="300.0" cy="227.0" r="10.5"/><circle cx="274.5" cy="233.8" r="10.5"/><circle cx="255.8" cy="252.5" r="10.5"/><circle cx="249.0" cy="278.0" r="10.5"/><circle cx="255.8" cy="303.5" r="10.5"/><circle cx="274.5" cy="322.2" r="10.5"/><circle cx="300.0" cy="329.0" r="10.5"/><circle cx="325.5" cy="322.2" r="10.5"/><circle cx="344.2" cy="303.5" r="10.5"/></g><circle cx="300" cy="278" r="25" fill="url(#r)"/><circle cx="292" cy="270" r="7" fill="#ff9d8c" opacity=".8"/><path d="M356 318l18 12" stroke="#c9a96a" stroke-width="7" stroke-linecap="round"/></svg></div></div></div>
+<section class="sec in"><h2>What a call sounds like</h2><ul class="talk">
+<li class="a"><b lang="ml">ഹലോ അമ്മേ! സഹായിയിലെ മീനുവാ. പറഞ്ഞോളൂ, എന്താ വേണ്ടേ?</b><i>Hello Amma! It’s {{ for_people }} from {{ brand }}. Tell me, what do you need?</i></li>
+<li><b lang="ml">ഫാൻ കറങ്ങുന്നില്ല, ഒരു ഇലക്ട്രീഷ്യനെ വേണം.</b><i>The fan isn’t turning. I need an electrician.</i></li>
+<li class="a"><b lang="ml">ശരി, ഞാൻ വിളിച്ച് പറഞ്ഞേക്കാം. കിട്ടിയാൽ ഉടനെ വിളിക്കാം ട്ടോ.</b><i>Okay, I’ll call one. I’ll ring you as soon as it’s fixed up.</i></li>
+<li class="gap">It rings an electrician nearby. Three minutes later it rings back.</li>
+<li class="a"><b lang="ml">ബിജു നാളെ രാവിലെ പത്തരയ്ക്ക് വരും ട്ടോ.</b><i>Biju will come tomorrow at half past ten.</i></li></ul>
+</section>
+<section class="in after"><h2>Set up once, then it’s just a phone call</h2><ol class="three">
+<li><h3>You sign them up</h3><p>Their name, number, language and address. It takes about two minutes.</p></li>
+<li><h3>It rings to say hello</h3><p>It tells them who set it up, and that they can ring any time.</p></li>
+<li><h3>You can see how it’s going</h3><p>Every request, call and price is on your page. If something is wrong, it rings you.</p></li>
+</ol>
+</section>
+<section class="gold sec"><div class="in"><div><h2>Run a shop or a service?</h2><p class="hint">Get orders and bookings by phone from people nearby. You answer the phone as you always do.</p><div class="btns"><a class="btn" href="/join/provider">Join as a shop or service</a></div></div><ul class="kinds">{% for kind, label in kinds.items() if kind != "other" %}
+<li>{{ label }}</li>{% endfor %}</ul></div>
+</section>
+<footer class="in">{{ for_people }} and {{ for_services }} are {{ brand }}’s AI assistants, and say so on every call. In an emergency, ring 112.</footer>
+</main>
+{% endblock %}

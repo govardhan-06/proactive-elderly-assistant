@@ -1,10 +1,10 @@
 use_when = "Anything else one phone call to a person or business can settle: ask something, tell something, arrange a visit."
 find_out = ["the answer to the request", "price if any", "day and time if any"]
-share_before_yes = ["request"]
-share_after_yes = ["person_name", "address"]
+share_always = ["request"]
+share_to_place = ["person_name", "address"]
 commits = ["order", "booking", "cancellation", "message"]
 guidance = [
-  "Say only the request she confirmed. Add nothing about her.",
+  "Say only the request. Add nothing about the person.",
   "Never transfer money, deal with bank accounts, loans or passwords, or call an emergency service.",
 ]
 

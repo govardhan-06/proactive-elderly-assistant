@@ -1,0 +1,64 @@
+{% extends "family.html" %}
+{% import "parts.html" as parts %}
+{% block main %}
+<div data-live id="live">
+{% for alert in alerts %}
+<section class="alert{% if alert.red %} red{% endif %}" aria-label="{{ "Urgent alert" if alert.red else "Alert" }}">
+<b data-news>{{ alert.text | hide_numbers }}</b>
+{% for note in alert.notes %}<p>{{ note | hide_numbers }}</p>{% endfor %}
+{{ parts.quoted(alert.quotes, "alert-" ~ alert.key, lang) }}
+<p>{{ alert.time }}.{% if alert.reached %} {{ alert.reached }}{% endif %}</p>
+</section>
+{% endfor %}
+{% if paused and not stopped %}<p class="alert">Paused {{ paused }}. Only urgent alerts still ring the family phone.</p>{% endif %}
+
+{% if messages %}
+<h2>Messages from {{ person }}</h2>
+{% for m in messages %}
+<div class="message"><q data-news>{{ m.text | hide_numbers }}</q><span class="soft">{{ m.at }}. {{ m.became }}</span></div>
+{% endfor %}
+{% endif %}
+
+{% for card in errands %}
+<article aria-labelledby="errand-{{ card.id }}">
+<p class="soft">{{ card.goal | hide_numbers }}</p>
+<h2 class="big" id="errand-{{ card.id }}" data-news>{{ card.status.line | hide_numbers }}</h2>
+{% if card.status.why %}<p class="soft">{{ card.status.why | hide_numbers }}</p>{% endif %}
+{{ parts.errand_body(card, lang, when) }}
+{% if card.can_cancel %}{{ parts.cancel("/errands/" ~ card.id ~ "/cancel", csrf, "Cancel: " ~ card.goal, "cancel-errand-" ~ card.id, "Cancel this request?") }}{% endif %}
+</article>
+{% else %}
+{% if try_it %}<p class="said">{% if hello == "now" %}All set. {{ for_people }} is ringing them now to say hello. {% elif hello %}All set. {{ for_people }} rings them after {{ hello }} to say hello. {% endif %}{% if our_number() %}{{ "Then ring" if hello else "Ring" }} <b>{{ our_number() }}</b> from their phone ({{ phone | mask }}) to try it.{% endif %}</p>{% endif %}
+<article>
+<h2 class="big">Nothing in progress</h2>
+{% if last %}<p class="soft">Last request: {{ last.goal | hide_numbers }}. <b data-news>{{ last.status.line | hide_numbers }}</b></p>{{ parts.stars(last, csrf, "/") }}{% endif %}
+</article>
+{% endfor %}
+
+{% if requests %}
+<h2>Asked here</h2>
+<ul class="tl">
+{% for r in requests %}
+<li><time>{{ r.at }}</time><div>{{ r.text | hide_numbers }}
+{% if r.reading %}<p class="soft">Reading your request</p>{% endif %}{{ parts.item_list(r["items"]) }}</div></li>
+{% endfor %}
+</ul>
+{% endif %}
+</div>
+
+<h2 id="ask-title">Ask for something yourself</h2>
+<form class="fields" method="post" action="/ask">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label for="ask">What do they need?<textarea id="ask" name="text" rows="2" maxlength="2000" required placeholder="Remind them about the eye check-up on Friday at 11"{% if problem %} aria-describedby="problem"{% endif %}>{{ form.text }}</textarea></label>
+<button>Send</button>
+</form>
+
+<h2>Pause</h2>
+<div data-live id="live-pause">
+<form method="post" action="{{ "/resume" if paused else "/pause" }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p class="soft">{{ "No calls are made while paused." if paused else "Stops all calls until you resume." }}</p>
+<button class="line" id="pause">{{ "Resume" if paused else "Pause everything" }}</button>
+</form>
+</div>
+{% endblock %}

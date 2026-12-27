@@ -1,0 +1,64 @@
+{% macro quoted(lines, key, lang) %}
+{% for line in lines %}
+<q>{{ line.text | hide_numbers }}</q>
+{% if line.original %}<details class="original" id="{{ key }}-original-{{ loop.index }}"><summary>Show original</summary><p lang="{{ lang }}">{{ line.original | hide_numbers }}</p></details>{% endif %}
+{% endfor %}
+{% endmacro %}
+
+{% macro item_list(items) %}
+{% if items %}<ul class="items">
+{% for item in items %}
+<li>{% if item.text %}<span>{{ item.text | hide_numbers }}</span>{% endif %} <b>{{ item.became | hide_numbers }}</b>
+</li>
+{% endfor %}
+</ul>{% endif %}
+{% endmacro %}
+
+{% macro entry(it, lang) %}
+{{ it.text | hide_numbers }}
+{% for note in it.notes %}<p class="note">{{ note | hide_numbers }}</p>{% endfor %}
+{{ quoted(it.quotes, it.key, lang) }}
+{{ item_list(it.get("items")) }}
+{% if it.cost %}<p class="soft">{{ it.cost }}</p>{% endif %}
+{% endmacro %}
+
+{% macro errand_body(card, lang, when) %}
+{% if card.why %}<p class="soft">{{ card.why | hide_numbers }}</p>{% endif %}
+<ol class="steps">
+{% for label, state in card.steps %}
+<li{% if state %} class="{{ state }}"{% endif %}>{{ label }}<span class="unseen">: {{ {"done": "done", "now": "in progress", "stop": "stopped here", "": "not started"}[state] }}</span></li>
+{% endfor %}
+</ol>
+{% if card.who or card.calls %}<dl class="facts">
+{% if card.who %}<div><dt>Who</dt><dd>{{ card.who | hide_numbers }}</dd></div>{% endif %}
+{% if card.price %}<div><dt>Price</dt><dd>{{ card.price }}</dd></div>{% endif %}
+{% if card.calls %}<div><dt>Calls</dt><dd>{{ card.calls }}</dd></div>{% endif %}
+</dl>{% endif %}
+{% if card.timeline %}
+<details class="happened" id="errand-{{ card.id }}-happened">
+<summary>Read the calls</summary>
+<ul class="tl">
+{% for it in card.timeline %}
+<li><time datetime="{{ it.at.isoformat() }}">{{ when(it.at) }}</time><div>{{ entry(it, lang) }}</div></li>
+{% endfor %}
+</ul>
+</details>
+{% endif %}
+{% endmacro %}
+
+{% macro rating(it) %}{% if it.ratings %}<span class="rating">★ {{ "%.1f" | format(it.average) }} from {{ it.ratings }} rating{{ "" if it.ratings == 1 else "s" }}</span>{% endif %}{% endmacro %}
+
+{% macro stars(card, csrf, back) %}
+{% if card.can_rate %}<form class="stars" method="post" action="/errands/{{ card.id }}/stars">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back }}">
+<span class="soft">How was {{ card.who | hide_numbers }}?</span>
+{% for n in range(1, 6) %}<button name="stars" value="{{ n }}" id="stars-{{ card.id }}-{{ n }}" aria-label="{{ n }} star{{ "" if n == 1 else "s" }}" aria-pressed="{{ "true" if card.stars == n else "false" }}">{{ "★" if (card.stars or 0) >= n else "☆" }}</button>{% endfor %}
+</form>{% endif %}
+{% endmacro %}
+
+{% macro cancel(path, csrf, label, key, ask) %}
+<form method="post" action="{{ path }}"{% if ask %} data-confirm="{{ ask }}"{% endif %}>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button class="line" id="{{ key }}" aria-label="{{ label | hide_numbers }}">Cancel</button>
+</form>
+{% endmacro %}

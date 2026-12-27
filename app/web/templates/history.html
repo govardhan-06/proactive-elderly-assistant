@@ -1,0 +1,23 @@
+{% extends "family.html" %}
+{% import "parts.html" as parts %}
+{% block main %}
+<div data-live id="live">
+<h2>History</h2>
+<p class="soft">Today: {{ spent }}</p>
+{% if entries %}<ul class="tl history">
+{% for e in entries %}
+<li><time>{{ e.at }}</time><div>
+{% if e.what == "errand" %}
+<details id="history-errand-{{ e.it.id }}"><summary><b>{{ e.it.goal | hide_numbers }}</b>. {{ e.it.status.line | hide_numbers }}</summary>
+{% if e.it.status.why %}<p>{{ e.it.status.why | hide_numbers }}</p>{% endif %}
+{{ parts.errand_body(e.it, lang, when) }}</details>
+{{ parts.stars(e.it, csrf, "/history") }}
+{% elif e.what == "request" %}
+You asked: {{ e.it.text | hide_numbers }}{% if e.it.reading %}<p class="soft">Reading your request</p>{% endif %}{{ parts.item_list(e.it["items"]) }}
+{% else %}{{ parts.entry(e.it, lang) }}{% endif %}
+</div></li>
+{% endfor %}
+</ul>{% else %}<p class="soft">Nothing has finished yet.</p>{% endif %}
+<p class="pages">{% if page > 1 %}<a href="/history?page={{ page - 1 }}">Newer</a>{% endif %} {% if more %}<a href="/history?page={{ page + 1 }}">Older</a>{% endif %}</p>
+</div>
+{% endblock %}

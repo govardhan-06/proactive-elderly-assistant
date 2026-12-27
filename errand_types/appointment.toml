@@ -1,11 +1,11 @@
-use_when = "She wants to book, move or cancel a visit with a clinic, doctor's reception, salon or similar."
+use_when = "The person will go to a clinic, doctor's reception, salon or similar, and wants to book, move or cancel that visit. When somebody is to come to their home instead, it is not this kind."
 find_out = ["available day and time", "fee if any", "anything to bring"]
-share_before_yes = ["action", "with_whom", "preferred_time"]
-share_after_yes = ["person_name", "current_time"]
+share_always = ["action", "with_whom", "preferred_time"]
+share_to_place = ["person_name", "current_time"]
 commits = ["booking", "cancellation"]
 guidance = [
-  "Never say why she needs the visit.",
-  "Never judge how urgent a symptom is. If it sounds like an emergency, tell her to dial 112.",
+  "Never say why they need the visit.",
+  "Never judge how urgent a symptom is. If it sounds like an emergency, tell them to dial 112.",
 ]
 
 [[fields]]

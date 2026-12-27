@@ -1,0 +1,30 @@
+{% extends "family.html" %}
+{% macro field(m, n, name, label, longest="", type="text", hint="") %}
+<label for="{{ name }}-{{ n }}"><span>{{ label }}{% if name in m.check %} <b class="tag">Please check</b>{% endif %}</span><input id="{{ name }}-{{ n }}" name="{{ name }}" type="{{ type }}"{% if longest %} maxlength="{{ longest }}"{% endif %}{% if type == "number" %} min="{{ 1 if name == "days" else 0 }}" max="3660"{% endif %} value="{{ m[name] }}">{% if hint %}<small>{{ hint }}</small>{% endif %}</label>
+{% endmacro %}
+{% block main %}
+<h2>Check the medicines</h2>
+<p class="soft">Nothing is saved yet. Compare each one with the prescription or the strip, correct it, and untick what {{ person }} does not need.</p>
+<form class="fields" method="post" action="/medicines"{% if problem %} aria-describedby="problem"{% endif %}>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% for m in medicines %}{% set n = loop.index0 %}
+<fieldset class="medicine"><legend>Medicine {{ loop.index }}</legend>
+<input type="hidden" name="check" value="{{ m.check | join(" ") }}">
+<label class="tick" for="keep-{{ n }}"><input id="keep-{{ n }}" name="keep" type="checkbox" value="{{ n }}"{% if not m.skip %} checked{% endif %}>Save this one</label>
+<div class="two">
+{{ field(m, n, "name", "Name", 60) }}{{ field(m, n, "strength", "Strength, if written", 19) }}
+</div>
+{{ field(m, n, "how_often", "How often it is taken (optional)", 100) }}
+<div class="two">
+{{ field(m, n, "count", "How much to buy each time (optional)", 60, hint="With the unit: strips or tablets") }}{{ field(m, n, "days", "How many days that lasts (optional)", type="number", hint="To know when it runs out the next time") }}
+</div>
+{{ field(m, n, "days_left", "How many days will what is at home last? (optional)", type="number", hint="We offer to buy more before then. Leave it empty if it is not to be bought again.") }}
+{{ field(m, n, "remind_at", "Remind " ~ person ~ " to take it every day at (optional)", type="time", hint="For a second time in the day, add a reminder under Coming up.") }}
+</fieldset>
+{% endfor %}
+<button>Save the ticked medicines</button>
+</form>
+<p><a class="small" href="/plans">Go back without saving</a></p>
+<h2>Try another photo</h2>
+{% include "photo.html" %}
+{% endblock %}

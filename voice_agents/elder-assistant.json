@@ -1,0 +1,193 @@
+{
+  "name": "elder-assistant",
+  "app_id": "elder-assis-7e9b97ea-847b",
+  "instructions_file": "elder-assistant.md",
+  "greeting": {
+    "Malayalam": "ഹലോ, സഹായിയിലെ മീനുവാ, AI അസിസ്റ്റന്റ്. ആരാ സംസാരിക്കുന്നേ?",
+    "English": "Hello, this is Meenu from Sahai. I'm an AI assistant. Who is speaking, please?",
+    "Hindi": "नमस्ते। मैं एक एआई सहायक हूँ, इंसान नहीं। कौन बोल रहे हैं?",
+    "Tamil": "வணக்கம். நான் ஒரு ஏஐ உதவியாளர், மனிதர் அல்ல. யார் பேசுகிறீர்கள்?",
+    "Telugu": "నమస్కారం. నేను ఒక ఏఐ అసిస్టెంట్‌ని, మనిషిని కాదు. ఎవరు మాట్లాడుతున్నారు?",
+    "Kannada": "ನಮಸ್ಕಾರ. ನಾನು ಒಂದು ಎಐ ಅಸಿಸ್ಟೆಂಟ್, ಮನುಷ್ಯ ಅಲ್ಲ. ಯಾರು ಮಾತನಾಡುತ್ತಿದ್ದೀರಿ?",
+    "Bengali": "নমস্কার। আমি একটি এআই সহায়ক, মানুষ নই। কে বলছেন?",
+    "Marathi": "नमस्कार. मी एक एआय सहाय्यक आहे, माणूस नाही. कोण बोलत आहे?",
+    "Gujarati": "નમસ્તે. હું એક એઆઈ સહાયક છું, માણસ નથી. કોણ બોલે છે?",
+    "Punjabi": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ। ਮੈਂ ਇੱਕ ਏਆਈ ਸਹਾਇਕ ਹਾਂ, ਇਨਸਾਨ ਨਹੀਂ। ਕੌਣ ਬੋਲ ਰਹੇ ਹੋ?",
+    "Odia": "ନମସ୍କାର। ମୁଁ ଏକ ଏଆଇ ସହାୟକ, ମଣିଷ ନୁହେଁ। କିଏ କଥା ହେଉଛନ୍ତି?",
+    "Assamese": "নমস্কাৰ। মই এটা এআই সহায়ক, মানুহ নহয়। কোনে কৈ আছে?"
+  },
+  "input_variables": [
+    {
+      "name": "ref",
+      "default": "",
+      "send_to_llm": false
+    },
+    {
+      "name": "purpose",
+      "default": "inbound",
+      "send_to_llm": true
+    },
+    {
+      "name": "speaking_to",
+      "default": "",
+      "send_to_llm": true
+    },
+    {
+      "name": "brief",
+      "default": "",
+      "send_to_llm": true
+    },
+    {
+      "name": "must_find_out",
+      "default": "",
+      "send_to_llm": true
+    },
+    {
+      "name": "may_share",
+      "default": "",
+      "send_to_llm": true
+    },
+    {
+      "name": "rules",
+      "default": "",
+      "send_to_llm": true
+    },
+    {
+      "name": "known_facts",
+      "default": "",
+      "send_to_llm": true
+    },
+    {
+      "name": "caller_status",
+      "default": "unknown",
+      "send_to_llm": true
+    },
+    {
+      "name": "errand_guide",
+      "default": "",
+      "send_to_llm": true
+    }
+  ],
+  "output_variables": [
+    {
+      "name": "identity_confirmed",
+      "type": "Enum",
+      "values": [
+        "yes",
+        "no"
+      ],
+      "extraction_prompt": "yes only if the person said they are, or clearly agreed to being, the person the assistant wanted or expected, before the assistant told them anything private. Otherwise no."
+    },
+    {
+      "name": "handed_over",
+      "type": "Enum",
+      "values": [
+        "yes",
+        "no"
+      ],
+      "extraction_prompt": "yes if the phone was passed to another person at any time after the first person was identified. Otherwise no."
+    },
+    {
+      "name": "heard",
+      "type": "Enum",
+      "values": [
+        "yes",
+        "no"
+      ],
+      "extraction_prompt": "yes if the person listened to what the assistant rang to say and showed it, for example by answering or repeating it. no if the call ended before that, or there was nothing to tell."
+    },
+    {
+      "name": "contact_name",
+      "type": "String",
+      "values": [],
+      "extraction_prompt": "The name of a new person, shop or service whose phone number was given on this call. Empty if none."
+    },
+    {
+      "name": "contact_phone",
+      "type": "String",
+      "values": [],
+      "extraction_prompt": "The phone number of that new contact, digits only, exactly as the assistant read it back and the person confirmed it. Empty if it was not read back and confirmed. Never fill in or correct a digit."
+    },
+    {
+      "name": "emergency",
+      "type": "Enum",
+      "values": [
+        "yes",
+        "no"
+      ],
+      "extraction_prompt": "yes if anyone described immediate danger to a person during the call. Otherwise no."
+    }
+  ],
+  "settings": {
+    "starting_language": "Malayalam",
+    "languages_allowed": [
+      "Malayalam",
+      "English",
+      "Hindi",
+      "Tamil",
+      "Telugu",
+      "Kannada",
+      "Bengali",
+      "Marathi",
+      "Gujarati",
+      "Punjabi",
+      "Odia",
+      "Assamese"
+    ],
+    "switch_language_during_call": true,
+    "voice": "Anagha",
+    "voice_model": "Bulbul V4",
+    "speaking_speed": 1.1,
+    "temperature": 0.2,
+    "callers_can_interrupt": true,
+    "background_sound": "No sound",
+    "max_call_length_minutes": 5,
+    "voicemail": false,
+    "protect_sensitive_info": true,
+    "nudge_quiet_callers": {
+      "after_seconds": 10,
+      "messages": {
+        "Malayalam": "ഹലോ, കേൾക്കുന്നുണ്ടോ?",
+        "English": "Hello, can you hear me?",
+        "Hindi": "हेलो, क्या आप मुझे सुन पा रहे हैं?",
+        "Tamil": "ஹலோ, நான் பேசுவது கேட்கிறதா?",
+        "Telugu": "హలో, నా మాట వినిపిస్తోందా?",
+        "Kannada": "ಹಲೋ, ನನ್ನ ಮಾತು ಕೇಳಿಸುತ್ತಿದೆಯೇ?",
+        "Bengali": "হ্যালো, আমার কথা শুনতে পাচ্ছেন?",
+        "Marathi": "हॅलो, माझा आवाज ऐकू येतोय का?",
+        "Gujarati": "હેલો, મારો અવાજ સંભળાય છે?",
+        "Punjabi": "ਹੈਲੋ, ਕੀ ਤੁਹਾਨੂੰ ਮੇਰੀ ਆਵਾਜ਼ ਸੁਣ ਰਹੀ ਹੈ?",
+        "Odia": "ହାଲୋ, ମୋ କଥା ଶୁଭୁଛି କି?",
+        "Assamese": "হেল্ল', মোৰ কথা শুনা পাইছেনে?"
+      }
+    },
+    "hang_up_after_unanswered_nudges": true
+  },
+  "api_tool": {
+    "optional": true,
+    "name": "report_danger",
+    "when": "During conversation",
+    "description": "Use once, at once, when the other person is in danger right now (kind emergency) or when somebody asks for a secret or money in advance, or pretends to be someone else (kind fraud). It tells our system. Never mention it, and never say that anyone has been told.",
+    "method": "POST",
+    "url": "<PUBLIC_URL>/voice/alert",
+    "auth": {
+      "type": "bearer token",
+      "secret": "the value of VOICE_TOOL_SECRET"
+    },
+    "parameters_the_agent_fills": {
+      "kind": [
+        "emergency",
+        "fraud"
+      ]
+    },
+    "body": {
+      "kind": "<filled by the agent>",
+      "ref": "@ref",
+      "caller_number": "@User Identifier",
+      "interaction_id": "@Interaction ID"
+    },
+    "response_template": "Go on with the call as your instructions say.",
+    "max_wait_s": 5,
+    "if_it_fails": "Say nothing about it and go on with the call."
+  }
+}

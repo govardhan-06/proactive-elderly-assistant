@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ called }}. {{ brand }}{% endblock %}
+{% block body %}
+<a class="skip" href="#main">Skip to the page</a>
+<header class="deep head"><div class="in"><h1>{{ called }}</h1>
+<form method="post" action="/switch"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label for="person">Looking after<select id="person" name="person" data-send>
+{% for one in family %}<option value="{{ one.id }}"{% if one.id == person_id %} selected{% endif %}>{{ one.name }}</option>
+{% endfor %}<option value="another">Add another person</option></select></label>
+<noscript><button>Go</button></noscript></form></div></header>
+<nav class="tabs" aria-label="Pages"><div class="in">
+{% for page_name, path, label in [("now", "/", "Now"), ("plans", "/plans", "Coming up"), ("places", "/places", "Places"), ("history", "/history", "History")] %}
+<a href="{{ path }}"{% if here == page_name %} aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</div></nav>
+<main id="main" class="in app" tabindex="-1">
+{% if said %}<p class="said" role="status">{{ said }}</p>{% endif %}
+{% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
+<div data-live id="live-stopped">
+{% if stopped %}<p class="alert"><b data-news>{{ stopped }}</b> Nobody is rung, not even for an urgent alert. Please keep an eye on this page and ring {{ person }} yourself if needed.</p>{% endif %}
+</div>
+{% block main %}{% endblock %}
+<form class="foot" method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}">
+<span id="updated" role="status">Updated {{ updated }}</span><button class="link">Log out</button></form>
+</main>
+<p id="news" class="unseen" role="status"></p>
+{% endblock %}

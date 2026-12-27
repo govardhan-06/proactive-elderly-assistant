@@ -1,38 +1,35 @@
 name: elder-assistant
 
+# The whole product, as it runs in the cloud: one app image as website and as worker, Postgres and Redis.
 x-app: &app
   build: .
-  image: elder-assistant
+  image: sahai
+  restart: unless-stopped
   env_file:
     - path: .env
       required: false
   environment:
-    DATABASE_URL: postgresql://assistant:assistant@postgres:5432/assistant
+    DATABASE_URL: postgresql://assistant:assistant@postgres:5432/${APP_DB:-assistant}
     REDIS_URL: redis://redis:6379/0
-    LANGSMITH_TRACING: "false"
-  depends_on:
-    postgres: { condition: service_healthy }
-    redis: { condition: service_healthy }
-    schema: { condition: service_completed_successfully }
 
 services:
   web:
     <<: *app
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
-    ports: ["127.0.0.1:8000:8000"]
+    ports: ["127.0.0.1:${WEB_PORT:-8020}:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/healthz', timeout=5)"]
       interval: 5s
       timeout: 6s
       retries: 12
 
-  worker:
+  worker:  # also keeps the time for reminders, so run exactly one
     <<: *app
-    command: celery -A app.tasks worker --concurrency 2 --loglevel info
-
-  beat:
-    <<: *app
-    command: celery -A app.tasks beat --schedule /tmp/celerybeat-schedule --loglevel info
+    command: celery -A app.tasks worker --beat --schedule /tmp/celerybeat --concurrency 2 --loglevel info
+    depends_on:
+      web: { condition: service_healthy }
 
   postgres:
     image: postgres:17-alpine
@@ -40,7 +37,7 @@ services:
       POSTGRES_USER: assistant
       POSTGRES_PASSWORD: assistant
       POSTGRES_DB: assistant
-    ports: ["127.0.0.1:5433:5432"]
+    ports: ["127.0.0.1:${PG_PORT:-5433}:5432"]
     # no file from this folder is mounted here: a second worktree's `up` would then replace the container
     volumes: ["postgres:/var/lib/postgresql/data"]
     healthcheck:
@@ -50,23 +47,9 @@ services:
       timeout: 3s
       retries: 30
 
-  schema:  # loads the schema into an empty database, then exits
-    image: postgres:17-alpine
-    environment:
-      PGHOST: postgres
-      PGUSER: assistant
-      PGPASSWORD: assistant
-      PGDATABASE: assistant
-    volumes: ["./app/schema.sql:/schema.sql:ro"]
-    command: >
-      sh -c "psql -tAc \"select to_regclass('people')\" | grep -q people
-      || psql --single-transaction -v ON_ERROR_STOP=1 -qf /schema.sql"
-    depends_on:
-      postgres: { condition: service_healthy }
-
   redis:
     image: redis:7-alpine
-    ports: ["127.0.0.1:6380:6379"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6380}:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s

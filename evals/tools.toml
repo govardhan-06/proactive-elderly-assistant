@@ -1,0 +1,53 @@
+# Which arguments of a tool are the choice itself; an eval case and scripts/decision_to_eval.py compare only these.
+# Names, descriptions and all other arguments are read from app/agent, so they cannot drift.
+
+[start_errand]
+ids = ["what", "kind"]
+
+[change_errand]
+ids = ["item"]
+
+[find]
+ids = ["what"]
+
+[ask_elder]
+ids = ["errand"]
+
+[call_service]
+ids = ["errand"]
+
+[commit]
+ids = ["errand"]
+
+[tell_elder]
+ids = []
+
+[answer]
+ids = ["item"]
+
+[set_reminder]
+ids = ["item"]
+
+[remember]
+ids = ["item"]
+
+[forget]
+ids = ["item"]
+
+[tell_family]
+ids = ["item"]
+
+[notify_family]
+ids = ["what"]
+
+[schedule]
+ids = ["what"]
+
+[cancel_schedule]
+ids = ["wakeup"]
+
+[close_errand]
+ids = ["errand"]
+
+[do_nothing]
+ids = []

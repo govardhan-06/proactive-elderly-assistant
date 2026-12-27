@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Report a problem. {{ brand }}{% endblock %}
+{% block body %}
+<header class="deep"><div class="in narrow top">{% include "logo.html" %}<a href="/places">Back to Places</a></div></header>
+<main class="in narrow page"><h1 class="form">Report {{ contact.name | hide_numbers }}</h1><p class="soft">They are not used for you again, and our team looks into it.</p>
+<form class="sign" method="post" action="/places/{{ contact.id }}/report"{% if problem %} aria-describedby="problem"{% endif %}>
+{% if problem %}<p class="alert red" role="alert" id="problem">{{ problem }}</p>{% endif %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label for="text">What happened?<textarea id="text" name="text" rows="4" maxlength="1000" required></textarea></label>
+<button>Send</button>
+</form></main>
+{% endblock %}
