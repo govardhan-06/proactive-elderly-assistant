@@ -6,24 +6,24 @@
 
 [Malayalam]
 inbound = "ഹലോ {call_them}! സഹായിയിലെ മീനുവാ, AI അസിസ്റ്റന്റ്. പറഞ്ഞോളൂ, എന്താ വേണ്ടേ?"
-outbound = "ഹലോ {call_them}! സഹായിയിലെ മീനുവാ ട്ടോ, AI അസിസ്റ്റന്റ്."
+outbound = "ഹലോ {call_them}! സഹായിയിലെ മീനുവാ ട്ടോ, AI അസിസ്റ്റന്റ്. ഒരു കാര്യം പറയാനുണ്ടേ."
 service = "ഹലോ, {place} അല്ലേ? സഹായിയിലെ ഹരിയാ, AI അസിസ്റ്റന്റ്. ഒരാൾക്കു വേണ്ടി വിളിച്ചതാ."
 joined = "ഹലോ, {place} അല്ലേ? സഹായിയിലെ ഹരിയാ, AI അസിസ്റ്റന്റ്."
 
 [English]
 inbound = "Hello {call_them}! It's Meenu from Sahai, your AI assistant. Tell me, what do you need?"
-outbound = "Hello {call_them}! It's Meenu from Sahai, your AI assistant."
+outbound = "Hello {call_them}! It's Meenu from Sahai, your AI assistant. I have something to tell you."
 service = "Hello, is that {place}? I'm Hari, an AI assistant from Sahai, calling for someone."
 joined = "Hello, is that {place}? I'm Hari, an AI assistant from Sahai."
 
 [Hindi]
 inbound = "नमस्ते {call_them}! मैं सहाय से मीनू, आपका AI असिस्टेंट। बताइए, क्या चाहिए?"
-outbound = "नमस्ते {call_them}! मैं सहाय से मीनू, आपका AI असिस्टेंट।"
+outbound = "नमस्ते {call_them}! मैं सहाय से मीनू, आपका AI असिस्टेंट। आपको एक बात बतानी है।"
 service = "नमस्ते, {place} से बोल रहे हैं? मैं सहाय से हरि, एक AI असिस्टेंट। किसी के लिए फ़ोन किया है।"
 joined = "नमस्ते, {place} से बोल रहे हैं? मैं सहाय से हरि, एक AI असिस्टेंट।"
 
 [Tamil]
 inbound = "வணக்கம் {call_them}! சஹாய்ல இருந்து மீனு, உங்க AI அசிஸ்டென்ட். சொல்லுங்க, என்ன வேணும்?"
-outbound = "வணக்கம் {call_them}! சஹாய்ல இருந்து மீனு பேசறேன், உங்க AI அசிஸ்டென்ட்."
+outbound = "வணக்கம் {call_them}! சஹாய்ல இருந்து மீனு பேசறேன், உங்க AI அசிஸ்டென்ட். ஒரு விஷயம் சொல்லணும்."
 service = "வணக்கம், {place} தானே? சஹாய்ல இருந்து ஹரி பேசறேன், AI அசிஸ்டென்ட். ஒருத்தருக்காக கூப்பிடறேன்."
 joined = "வணக்கம், {place} தானே? சஹாய்ல இருந்து ஹரி பேசறேன், AI அசிஸ்டென்ட்."

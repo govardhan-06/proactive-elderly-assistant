@@ -31,6 +31,7 @@ TRIES_BEFORE_ALERT = 5  # about 10 minutes
 INBOUND_TRIES = TRIES_BEFORE_ALERT + 13
 TRIES_FOR_ORIGINAL = 3
 HUNG_UP_S = 5
+SAID_NOTHING_S = 20  # picked up by mistake, or put down before a word: the same as not picked up
 
 
 # ---- sending -------------------------------------------------------------------
@@ -306,6 +307,15 @@ def _record(row: dict) -> None:
     offset = timedelta(hours=settings.clock_offset_hours)  # provider times are real; ours may be moved
     result.started_at = result.started_at and result.started_at + offset
     result.ended_at = result.ended_at and result.ended_at + offset
+    cost = _cost_paise(result)
+    if (
+        not inbound
+        and result.result == "connected"
+        and result.duration_s < SAID_NOTHING_S
+        and (result.turns or result.duration_s < HUNG_UP_S)
+        and all(turn.role == "agent" for turn in result.turns)
+    ):
+        result = result.model_copy(update={"result": "no_answer"})
     with db.transaction() as tx:
         if inbound:
             conversation_id, ignored = _record_inbound(tx, result)
@@ -320,7 +330,7 @@ def _record(row: dict) -> None:
                 [
                     result.result,
                     result.duration_s,
-                    _cost_paise(result),
+                    cost,
                     result.interaction_id,
                     result.provider_id,
                     result.started_at,

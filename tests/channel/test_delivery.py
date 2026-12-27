@@ -628,3 +628,20 @@ def test_the_whole_path_logs_no_number_and_no_token(live_make, call, provider, f
     assert get(live_make, call)["state"] == "ended"
     text = "\n".join(record.getMessage() for record in caplog.records)
     assert "9000000001" not in text and token not in text and "Yes, tell me" not in text
+
+
+@pytest.mark.parametrize("seconds, result", [(13, "no_answer"), (42.5, "connected")])
+def test_a_short_call_where_they_said_nothing_is_a_missed_one_but_still_costs(
+    live_make, call, fake_channel, facts, seconds, result
+):
+    delivery.deliver(call)
+    ref = str(get(live_make, call)["ref"])
+    ours = [{"role": "agent", "en_text": "Hello.", "text": "നമസ്കാരം"}]
+    payload = payloads.outbound(ref, duration=seconds, interaction_transcript=ours)
+    inbox_id = take(live_make, "webhook", f"outbound:{ref}", call, payload)
+    for _ in range(3):  # the words in their own language may still be coming
+        live_make.tx.execute("update inbox set claimed_until = null")
+        delivery.process_inbox(inbox_id)
+    row = get(live_make, call)
+    assert row["result"] == result and row["cost_paise"] > 0
+    assert facts.results[0][1].result == result
