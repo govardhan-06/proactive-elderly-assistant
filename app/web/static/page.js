@@ -75,3 +75,17 @@ document.addEventListener("submit", event => {
 addEventListener("pageshow", () => document.querySelectorAll("button:disabled").forEach(b => (b.disabled = false)));
 if (location.search.includes("said=")) history.replaceState(null, "", location.pathname);
 if (updated && live().length) setTimeout(refresh, EVERY);
+
+// the words of a recorded call, as it plays
+for (const audio of document.querySelectorAll(".call audio")) {
+  const list = audio.parentElement.querySelector("ol");
+  audio.addEventListener("play", () => {
+    for (const other of document.querySelectorAll(".call audio")) if (other !== audio) other.pause();
+  });
+  audio.addEventListener("timeupdate", () => {
+    const line = [...list.children].filter((li) => Number(li.dataset.at) <= audio.currentTime).pop();
+    if (!line || line.classList.contains("now")) return;
+    for (const li of list.children) li.classList.toggle("now", li === line);
+    list.scrollTop = line.offsetTop - 60;
+  });
+}

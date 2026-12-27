@@ -5,7 +5,8 @@
 <div class="deep"><div class="in"><div class="top">{% include "logo.html" %}<a href="/login">Log in</a></div>
 <div class="hero"><div><h1>They ring one number. It gets done.</h1><p>An assistant for older people that works on any phone. They say what they need, in their own language. It rings the shop, the clinic or the electrician, and rings them back.</p>
 {% if our_number() %}<a class="num" href="tel:{{ our_number() | replace(" ", "") }}">{{ our_number() }}</a>{% endif %}<small>No app and nothing to learn</small>
-<div class="btns">{% if demo %}<form method="post" action="/login"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="login" value="{{ demo[0] }}"><input type="hidden" name="password" value="{{ demo[1] }}"><button>See the demo</button></form>{% endif %}<a class="btn{% if demo %} line{% endif %}" href="/join/family">Set it up for someone</a><a class="btn line" href="/join/provider">Join as a shop or service</a></div></div>
+{% if demo %}<div class="btns"><form method="post" action="/login"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="login" value="{{ demo[0] }}"><input type="hidden" name="password" value="{{ demo[1] }}"><button>See the demo</button></form><a class="btn line" href="#listen">Listen to a call</a></div>
+<p class="signups"><a href="/join/family">Set it up for someone</a> or <a href="/join/provider">join as a shop or service</a></p>{% else %}<div class="btns"><a class="btn" href="/join/family">Set it up for someone</a><a class="btn line" href="/join/provider">Join as a shop or service</a></div>{% endif %}</div>
 <svg viewBox="0 0 520 430" role="img" aria-label="A red dial telephone on a table"><defs>
 <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ee4b3a"/><stop offset="1" stop-color="#b8231f"/></linearGradient></defs>
 <circle cx="300" cy="190" r="178" fill="#fdf1d3"/><circle cx="300" cy="190" r="118" fill="#fbe5b0"/>
@@ -15,13 +16,7 @@
 <path d="M206 184v-26h30v26zM364 184v-26h30v26z" fill="#8f1916"/>
 <path d="M112 142c0-54 60-84 188-84s188 30 188 84c0 24-12 36-34 36h-40c-20 0-28-10-30-28-2-16-20-22-84-22s-82 6-84 22c-2 18-10 28-30 28h-40c-22 0-34-12-34-36z" fill="url(#r)"/><path d="M126 128c12-38 70-58 174-58s162 20 174 58c-22-28-80-42-174-42s-152 14-174 42z" fill="#ff8a76" opacity=".75"/>
 <circle cx="300" cy="282" r="76" fill="#8f1916"/><circle cx="300" cy="278" r="74" fill="#fffaf0"/><g fill="#0b3b3f"><circle cx="325.5" cy="233.8" r="10.5"/><circle cx="300.0" cy="227.0" r="10.5"/><circle cx="274.5" cy="233.8" r="10.5"/><circle cx="255.8" cy="252.5" r="10.5"/><circle cx="249.0" cy="278.0" r="10.5"/><circle cx="255.8" cy="303.5" r="10.5"/><circle cx="274.5" cy="322.2" r="10.5"/><circle cx="300.0" cy="329.0" r="10.5"/><circle cx="325.5" cy="322.2" r="10.5"/><circle cx="344.2" cy="303.5" r="10.5"/></g><circle cx="300" cy="278" r="25" fill="url(#r)"/><circle cx="292" cy="270" r="7" fill="#ff9d8c" opacity=".8"/><path d="M356 318l18 12" stroke="#c9a96a" stroke-width="7" stroke-linecap="round"/></svg></div></div></div>
-<section class="sec in"><h2>What a call sounds like</h2><ul class="talk">
-<li class="a"><b lang="ml">ഹലോ അമ്മേ! സഹായിയിലെ മീനുവാ. പറഞ്ഞോളൂ, എന്താ വേണ്ടേ?</b><i>Hello Amma! It’s {{ for_people }} from {{ brand }}. Tell me, what do you need?</i></li>
-<li><b lang="ml">ഫാൻ കറങ്ങുന്നില്ല, ഒരു ഇലക്ട്രീഷ്യനെ വേണം.</b><i>The fan isn’t turning. I need an electrician.</i></li>
-<li class="a"><b lang="ml">ശരി, ഞാൻ വിളിച്ച് പറഞ്ഞേക്കാം. കിട്ടിയാൽ ഉടനെ വിളിക്കാം ട്ടോ.</b><i>Okay, I’ll call one. I’ll ring you as soon as it’s fixed up.</i></li>
-<li class="gap">It rings an electrician nearby. Three minutes later it rings back.</li>
-<li class="a"><b lang="ml">ബിജു നാളെ രാവിലെ പത്തരയ്ക്ക് വരും ട്ടോ.</b><i>Biju will come tomorrow at half past ten.</i></li></ul>
-</section>
+{% include "calls.html" %}
 <section class="in after"><h2>Set up once, then it’s just a phone call</h2><ol class="three">
 <li><h3>You sign them up</h3><p>Their name, number, language and address. It takes about two minutes.</p></li>
 <li><h3>It rings to say hello</h3><p>It tells them who set it up, and that they can ring any time.</p></li>

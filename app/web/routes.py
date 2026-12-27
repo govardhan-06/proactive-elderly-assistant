@@ -22,7 +22,7 @@ from app.web import auth, views, words
 log = logging.getLogger(__name__)
 
 FOLDER = Path(__file__).parent
-STATIC = {"page.css", "page.js"}
+STATIC = {"page.css", "page.js", "call-groceries.mp3", "call-medicine.mp3"}
 REPEATS = ("none", "daily", "weekly", "monthly")
 FURTHEST = timedelta(days=5 * 365)
 HEADERS = {
@@ -31,7 +31,7 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self';"
     " form-action 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com;"
-    " base-uri 'none'; frame-ancestors 'none'",
+    " media-src 'self'; base-uri 'none'; frame-ancestors 'none'",
 }
 SAID = {  # shown once after a form; the address only carries the name
     "asked": "Sent. The assistant will start on it within a minute.",
@@ -78,7 +78,10 @@ templates.env.globals |= {
     "for_people": words.FOR_PEOPLE,
     "for_services": words.FOR_SERVICES,
     "only_test_phones": lambda: settings.dial_mode == "test_phones",
-    "our_number": lambda: words.readable(settings.sarvam_phone_number),
+    # in a demo, strangers who ring it would only spend our credits
+    "our_number": lambda: (
+        "" if settings.dial_mode == "test_phones" else words.readable(settings.sarvam_phone_number)
+    ),
     "kinds": {kind: label for kind, (label, _) in providers.KINDS.items()},
 }
 
