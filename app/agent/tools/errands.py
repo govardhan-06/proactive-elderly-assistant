@@ -61,7 +61,7 @@ def _offer_start(rule: Rule, state: State, thing: str, draft: ErrandDraft) -> No
 
 
 def _busy(state: State, contact_id: int | None) -> bool:
-    return contact_id is not None and any(e.contact_id == contact_id for e in state.errands)
+    return contact_id is not None and any(e.contact_id == contact_id and not e.outcome for e in state.errands)
 
 
 def _known_contact(state: State, draft: ErrandDraft) -> int | None:
@@ -90,12 +90,80 @@ def open_item(tx: Tx, state: State, item_id: int, **options: Any) -> None:
     facts = state.item_facts[item_id]
     draft = state.item(item_id).errand
     options |= {"after": facts.after_errand_id, "asked_in": facts.conversation_id}
+    together = [] if options.get("outcome") else _for_the_same_place(tx, state, item_id)
+    if together:
+        draft = _as_one(tx, state, [state.item(one).errand for one in [item_id, *together]])
     errand_id = open_errand(tx, state, draft, facts.from_role, item_id=item_id, **options)
-    tx.execute(
-        "update items set after_errand_id = %s where after_item_id = %s and status = 'open'",
-        [errand_id, item_id],
+    for one in [item_id, *together]:
+        tx.execute(
+            "update items set after_errand_id = %s where after_item_id = %s and status = 'open'",
+            [errand_id, one],
+        )
+        close_item(tx, one)
+
+
+def _for_the_same_place(tx: Tx, state: State, item_id: int) -> list[int]:
+    """What else they asked for in the same call from the same place: it is one call to that place."""
+    call = state.item_facts[item_id].conversation_id
+    place = _place(tx, state, item_id)
+    if call is None or place is None:
+        return []
+    return [
+        other
+        for other, item in state.items
+        if other != item_id
+        and item.type == "errand"
+        and state.item_facts[other].conversation_id == call
+        and _place(tx, state, other) == place
+    ]
+
+
+def _place(tx: Tx, state: State, item_id: int) -> str | None:
+    """The number to ring for it. None: nobody, or it has to be a call of its own."""
+    draft, errand_type = state.item(item_id).errand, errand_types.load().get(state.item(item_id).errand.kind)
+    if (
+        not draft.allowed
+        or errand_type is None
+        or draft.wants not in ("order", "booking")
+        or "cancellation" in errand_type.commits
+        and draft.kind != "general"  # a visit has a day and a doctor of its own
+        or draft.details.get("condition")
+        or item_id in state.waiting_items
+        or state.item_facts[item_id].after_errand_id
+        or any(f.required and not f.default and not draft.details.get(f.name) for f in errand_type.fields)
+        # shortcut: an errand moves the due date of one supply; join these too once it can hold several
+        or _same_supply(state, [f.name for f in errand_type.fields], draft.details)
+    ):
+        return None
+    contact_id = _known_contact(state, draft)
+    if contact_id is None:
+        return draft.contact_phone or providers.number_for(tx, state.person_id, draft)
+    return next(number for number, id_ in state.phones.items() if id_ == contact_id)
+
+
+def _as_one(tx: Tx, state: State, drafts: list[ErrandDraft]) -> ErrandDraft:
+    first = drafts[0]
+    contact_id = _known_contact(state, first)
+    if contact_id is None and not first.contact_phone:
+        contact_id = providers.contact_for(tx, state.person_id, first)
+        state.contacts.append({"id": contact_id})
+    field = errand_types.load()[first.kind].fields[0].name
+    kind = first.kind
+    if any(d.kind != kind or set(d.details) - {field} for d in drafts):
+        kind, field = "general", "request"
+    asked = []
+    for draft in drafts:
+        fields = errand_types.load()[draft.kind].fields
+        asked.append(", ".join(v for f in fields if (v := draft.details.get(f.name) or f.default)))
+    return first.model_copy(
+        update={
+            "kind": kind,
+            "goal": " and ".join(draft.goal for draft in drafts)[:300],
+            "details": {field: "; ".join(asked)},
+            "contact_id": contact_id,
+            "wants": "booking" if any(draft.wants == "booking" for draft in drafts) else "order",
+        }
     )
-    close_item(tx, item_id)
 
 
 def open_reminder(tx: Tx, state: State, **options: Any) -> None:

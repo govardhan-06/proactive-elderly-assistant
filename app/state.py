@@ -45,6 +45,8 @@ class ErrandFacts(ErrandView):
     status: str = _hidden("open")
     item_id: int | None = _hidden(None)
     memory_id: int | None = _hidden(None)
+    asked_in: int | None = _hidden(None)  # the call they asked for it in
+    asked_at: datetime | None = _hidden(None)
     asked_details: Tries = _hidden(Tries())
     asked_service: Tries = _hidden(Tries())
     talking: bool = _hidden(False)  # a call about it is waiting, running or being read
@@ -297,6 +299,8 @@ def errand_view(tx: Tx, errand_id: int) -> ErrandFacts:
         status=e["status"],
         item_id=e["item_id"],
         memory_id=e["memory_id"],
+        asked_in=e["asked_in"],
+        asked_at=e["confirmed_at"],
         asked_details=_count(asks),
         asked_service=_count(service, ZoneInfo(e["timezone"])),
         talking=talking,

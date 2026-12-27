@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from app import clock
-from app.contracts import ErrandView
+from app.contracts import ErrandDraft, ErrandView
 from app.db import Tx
 
 # What they do: its name on the page, and the words people and errand types use for it. When two fit equally
@@ -54,7 +54,13 @@ RATINGS = (  # average and count by provider
 )
 
 
-def contact_for(tx: Tx, person_id: int, errand: ErrandView) -> int | None:
+def number_for(tx: Tx, person_id: int, draft: ErrandDraft) -> str | None:
+    """Who would be rung for this, before anything is started. None: nobody."""
+    found = _best(_available(tx, person_id), draft)
+    return found and found["phone"]
+
+
+def contact_for(tx: Tx, person_id: int, errand: ErrandView | ErrandDraft) -> int | None:
     """Their contact for the provider that fits the errand best, made if it is their first. None: nobody."""
     found = _best(_available(tx, person_id), errand)
     if found is None:
@@ -260,14 +266,14 @@ def _available(tx: Tx, person_id: int) -> list[dict[str, Any]]:
     taken = tx.execute(
         "select phone from blocked_numbers where direction = 'out' union select phone from people union"
         " select c.phone from errands e join contacts c on c.id = e.contact_id"
-        " where e.person_id = %s and e.status = 'open'",
+        " where e.person_id = %s and e.status = 'open' and e.outcome is null",
         [person_id],
     ).fetchall()
     taken = {row["phone"] for row in taken}
     return [row for row in near(tx, person_id) if row["phone"] not in taken]
 
 
-def _best(rows: list[dict[str, Any]], errand: ErrandView) -> dict[str, Any] | None:
+def _best(rows: list[dict[str, Any]], errand: ErrandView | ErrandDraft) -> dict[str, Any] | None:
     """By the name they gave, then by what the provider does: someone used before, else the best rated."""
     asked = _name(errand.contact_name or "")
     named = [row for row in rows if asked and _sound_alike(asked, _name(row["name"]))]

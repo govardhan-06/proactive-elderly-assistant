@@ -1,5 +1,6 @@
 """Every tool that rings somebody. Each only writes a queued call."""
 
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from app import actions
@@ -11,6 +12,7 @@ from app.contracts import Verdict
 from app.db import Tx
 from app.state import RETRY_GAP, ErrandFacts, State, Tries
 
+WAIT_FOR_THE_REST = timedelta(minutes=20)  # longer than three tries at a shop that does not answer
 NextCall = Literal["details", "service", "commit"]
 
 
@@ -122,10 +124,27 @@ def _tell_rule(state: State) -> Rule:
     # "move my visit and tell the driver": they hear about both in one call
     going_on = {f"errand:{e.after_errand_id}" for e in state.errands if e.after_errand_id and not e.outcome}
     news = _news(state)
-    if now := [thing for thing in news if thing not in going_on]:
+    later = {thing: until for thing in news if (until := _rest_of_the_call(state, thing))}
+    if now := [thing for thing in news if thing not in going_on and thing not in later]:
         rule.ring(state.may_ring_her, {}, *now)
-    rule.waits += [Wait(thing, None) for thing in news if thing in going_on]
+    rule.waits += [Wait(thing, later.get(thing)) for thing in news if thing in going_on or thing in later]
     return rule
+
+
+def _rest_of_the_call(state: State, thing: str) -> datetime | None:
+    """Until when this news waits for the other things they asked for in the same call: one call back."""
+    kind, id_ = thing.split(":")
+    facts = state.item_facts.get(int(id_)) if kind == "item" else None
+    call = state.errand(int(id_)).asked_in if kind == "errand" else facts and facts.conversation_id
+    same = [errand for errand in state.errands if errand.asked_in == call]
+    unsettled = any(not errand.outcome for errand in same) or any(
+        item.type == "errand" and state.item_facts[item_id].conversation_id == call
+        for item_id, item in state.items
+    )
+    if call is None or not unsettled:
+        return None
+    until = min((e.asked_at for e in same if e.asked_at), default=state.now) + WAIT_FOR_THE_REST
+    return until if until > state.now else None
 
 
 def _tell(tx: Tx, state: State, arguments: dict[str, Any], _: Any) -> None:

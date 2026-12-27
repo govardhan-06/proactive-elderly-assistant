@@ -39,7 +39,8 @@ NOTHING_DONE = {
 
 
 NEWS_RULE = (
-    "Say how it went in your first sentence. You already have what they asked for, so never ask for it again."
+    "Say how it went in your first sentence, with the price and the time if there are any."
+    " You already have what they asked for, so never ask for it again."
 )
 
 
