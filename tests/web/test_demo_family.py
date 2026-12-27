@@ -146,3 +146,17 @@ def test_every_page_says_that_only_test_phones_ring(page, monkeypatch):
         monkeypatch.setattr(settings, "dial_mode", mode)
         for path in ("/", "/login", "/join/family", "/join/provider"):
             assert ("This is a demo. It rings only our own test phones" in page.get(path).text) == said, path
+
+
+def test_visitors_listen_to_calls_and_do_not_get_the_number_of_a_demo(page, monkeypatch):
+    monkeypatch.setattr(settings, "sarvam_phone_number", "+918000000001")
+    for mode, shown in (("test_phones", False), ("open", True)):
+        monkeypatch.setattr(settings, "dial_mode", mode)
+        front = page.get("/")
+        assert ("tel:+918000000001" in front.text) == shown
+        assert "media-src 'self'" in front.headers["content-security-policy"]
+        for name in ("call-groceries.mp3", "call-medicine.mp3"):
+            assert f"/static/{name}" in front.text
+            # Safari plays nothing without this
+            part = page.get(f"/static/{name}", headers={"Range": "bytes=0-99"})
+            assert (part.status_code, part.headers["content-type"]) == (206, "audio/mpeg")
