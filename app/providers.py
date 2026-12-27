@@ -293,8 +293,8 @@ def _best(rows: list[dict[str, Any]], errand: ErrandView | ErrandDraft) -> dict[
                 key=lambda r: (
                     -hits[r["kind"]],
                     order.index(r["kind"]),
-                    -len(wanted & _stems(r["name"])),  # an eye clinic for the eye doctor
                     r["used_at"] is None,
+                    -len(wanted & _stems(r["name"])),  # an eye clinic for the eye doctor
                     -r["score"],
                     r["id"],
                 ),
