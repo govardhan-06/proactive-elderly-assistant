@@ -755,7 +755,7 @@ def _look_for_leaks(tx: Tx, conv: dict, turns: list[Turn]) -> None:
     found = [
         what
         for what, values in _private(tx, conv).items()
-        if any(_says(ours, value) and not _says(allowed, value) for value in values)
+        if any(_says(ours, value) and not _may_say(allowed, value) for value in values)
     ]
     if found:
         name = _name(tx, conv["person_id"])
@@ -829,6 +829,11 @@ def _words(text: str) -> list[str]:
         elif category != "Cf":  # joiners are common in Malayalam
             plain.append(" " if category[0] in "PSZC" else char)
     return "".join(plain).split()
+
+
+def _may_say(allowed: str, value: str) -> bool:
+    """The brief gives "Metformin" and "500 mg" apart, and saying them together tells nothing more."""
+    return _says(allowed, value) or set(_words(value)) <= set(_words(allowed))
 
 
 def _says(text: str, value: str) -> bool:

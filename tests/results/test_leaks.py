@@ -90,3 +90,12 @@ def test_a_commit_is_checked_too_and_without_a_judge(desk):
     _, commit = desk.commit_call()
     desk.finish(commit, [ModelUnavailable()] * 3, Turn(role="agent", english="Her son Arun will pay"))
     assert len(desk.events("leak")) == 1
+
+
+def test_the_medicine_being_ordered_is_no_secret_but_another_one_is(secrets):
+    brief = "Order this: medicine: Metformin; strength: 500 mg; quantity: 60 tablets"
+    assert call(secrets, "Do you have 60 tablets of Metformin 500 mg?", brief=brief) == []
+    ids = {"person_id": secrets.her, "source": "setup"}
+    secrets.make.row("memory", **ids, kind="supply", key="heart tablets", value="Amlodipine 5 mg")
+    [alert] = call(secrets, "They also take Amlodipine 5 mg.", brief=brief)
+    assert alert["evidence"] == {"details": ["other medicines or supplies"]}
