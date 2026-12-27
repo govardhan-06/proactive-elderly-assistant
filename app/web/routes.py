@@ -562,6 +562,7 @@ def _reminder(tz: ZoneInfo, text: str, at: str, repeat: str, ends_on: str) -> Re
 # ---- medicines from a photo
 LARGEST_PHOTO = 10 * 1024 * 1024
 PHOTOS_A_DAY = 10  # for one person, as each one costs money
+PHOTOS_A_DAY_FOR_ALL = 60
 BY_HAND = " You can also type it in here."
 MEDICINE = {  # what each answer is called in a message, and how long it may be
     "name": ("the name of the medicine", 60),
@@ -578,7 +579,7 @@ def read_photo(request: Request, session: FamilyForm, photo: Annotated[UploadFil
     data = photo.file.read(LARGEST_PHOTO + 1) if photo else b""
     problem = _photo_problem(data)
     if not problem and (reserved := _reserve_photo(session["id"])) is None:
-        problem = f"{PHOTOS_A_DAY} photos were read today, which is the most for one day."
+        problem = "No more photos can be read today."
     if not problem:
         try:
             found, usage = prescription.read(data)
@@ -599,11 +600,13 @@ def _reserve_photo(person_id: int) -> int | None:
     today = now.astimezone(ZoneInfo("Asia/Kolkata")).replace(hour=0, minute=0, second=0, microsecond=0)
     with db.transaction() as tx:
         db.lock_person(tx, person_id)
+        tx.execute("select pg_advisory_xact_lock(hashtext('photos'))")  # two people at once count one by one
         read = tx.execute(
-            "select count(*) as n from usage where person_id = %s and model = %s and created_at >= %s",
+            "select count(*) as by_all, count(*) filter (where person_id = %s) as by_them from usage"
+            " where model = %s and created_at >= %s",
             [person_id, prescription.MODEL, today],
-        ).fetchone()["n"]
-        if read >= PHOTOS_A_DAY:
+        ).fetchone()
+        if read["by_them"] >= PHOTOS_A_DAY or read["by_all"] >= PHOTOS_A_DAY_FOR_ALL:
             return None
         return tx.execute(
             "insert into usage (person_id, what, model, latency_ms, cost_paise, created_at)"

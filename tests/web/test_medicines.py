@@ -176,11 +176,28 @@ def test_ten_photos_a_day_are_read_and_failed_ones_count(her, page, reads, at):
         upload(page)
     assert counted == list(range(1, 11))  # each was written down before it was sent
     answer = upload(page)
-    assert answer.status_code == 400 and "10 photos were read today" in answer.text
+    assert answer.status_code == 400 and "No more photos can be read today" in answer.text
     assert 'name="name"' in answer.text and len(counted) == 10
     at("2027-01-11 00:05")  # still the 10th in UTC
     upload(page)
     assert len(counted) == 11
+
+
+def test_sixty_photos_a_day_for_the_whole_site(home, page, at, monkeypatch):
+    at("2027-01-10 11:00")
+    read = []
+    monkeypatch.setattr(prescription, "read", lambda data: read.append(data) or pytest.fail("read"))
+    anna, others = home("Anna"), home("Meera")
+    row = {"what": "read", "model": prescription.MODEL, "latency_ms": 0}
+    for hour in [9] * 59 + [0]:  # sixty today, none of them by Anna
+        others.make.row("usage", person_id=others.her, created_at=f"2027-01-10 {hour:02}:00+05:30", **row)
+    page.log_in(anna.login)
+    answer = upload(page)
+    assert answer.status_code == 400 and "No more photos can be read today." in answer.text and not read
+    others.tx.execute("delete from usage where id = (select max(id) from usage)")
+    with pytest.raises(pytest.fail.Exception):  # the sixtieth is read
+        upload(page)
+    assert len(read) == 1
 
 
 def test_text_in_the_photo_is_only_text_and_every_control_has_a_name(her, page, reads):
