@@ -128,3 +128,21 @@ def test_she_is_never_rung_and_time_leaves_no_alert(demo, live_make, page, at, m
         assert not live_make.tx.execute(f"select 1 from {table}").fetchall()
     page.log_in(DEMO_LOGIN, DEMO_PASSWORD)  # a session lasts two weeks
     assert "tomorrow 8:00 am" in words(page.get("/plans"))
+
+
+def test_a_visitor_opens_the_demo_from_the_front_page(live_make, page, at):
+    assert "See the demo" not in page.get("/").text
+    at("2027-01-10 11:00")
+    with db.transaction() as tx:
+        demo_family.add(tx)
+    front = page.get("/").text
+    assert "See the demo" in front
+    form = dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', front))
+    assert "Kamala Nair" in page.post("/login", data=form).text
+
+
+def test_every_page_says_that_only_test_phones_ring(page, monkeypatch):
+    for mode, said in (("test_phones", True), ("open", False)):
+        monkeypatch.setattr(settings, "dial_mode", mode)
+        for path in ("/", "/login", "/join/family", "/join/provider"):
+            assert ("This is a demo. It rings only our own test phones" in page.get(path).text) == said, path

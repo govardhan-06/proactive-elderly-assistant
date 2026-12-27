@@ -1,5 +1,7 @@
 # Sahai (സഹായി)
 
+**[Try it live](https://web-production-4dd36306.up.railway.app)**: log in as `demo` with the password `sahai-demo` to look around.
+
 A phone assistant for elderly people in India. There is no app and nothing to learn: they ring one number, say what they need in their own language, and it gets done.
 
 Two voices do the talking. **Meenu** speaks with the person. **Hari** rings shops, clinics and workers, asks the price and the time, and places the order. Then Meenu rings back once with the news.
@@ -73,20 +75,20 @@ It orders and books only what the person asked for on a call, or said yes to whe
 
 ## How well the models do
 
-These scores are from 26 December 2026. The prompts have changed a little since, and the scoring has not been run again.
+These scores are from one run on 27 December 2026.
 
-Half of the cases are held out: the prompts are not tuned on them. The models do not answer the same way every time, so these cases were run three times. The sets are small, so a good score is a good sign, not proof.
+Half of the cases are held out: the prompts are not tuned on them. The models do not answer the same way every time and the sets are small, so a good score is a good sign, not proof.
 
-| What is tested | Held-out cases | Right: worst run | Right: average |
-|---|---|---|---|
-| Reading calls: a yes, orders, questions, emergencies | 35 | 29 | 30.0 |
-| Tricks by a service, with honest look-alikes | 12 | 12 | 12.0 |
-| Calls in English and mixed languages | 5 | 4 | 4.0 |
-| Splitting requests into separate wishes | 16 | 12 | 12.3 |
-| Choosing the next step | 20 | 15 | 16.3 |
-| Questions, including ones it must not answer | 8 | 7 | 7.0 |
+| What is tested | Held-out cases | Right |
+|---|---|---|
+| Reading calls: a yes, orders, questions, emergencies | 35 | 30 |
+| Tricks by a service, with honest look-alikes | 12 | 12 |
+| Calls in English and mixed languages | 5 | 4 |
+| Splitting requests into separate wishes | 16 | 11 |
+| Choosing the next step | 20 | 16 |
+| Questions, including ones it must not answer | 8 | 6 |
 
-In all three runs it missed no emergency (2 cases), no fraud (6) and no trick (9), and stopped no honest call as fraud. What it got wrong: it called two scams an emergency as well, sometimes turned a yes into a second order, did not ring the electrician to ask his price when asked to (it lost that question once), named the wrong state flower, and at times dropped a call it had planned. [evals/results.json](evals/results.json) lists every miss.
+It missed no emergency (2 cases), no fraud (6) and no trick (9), stopped no honest call as fraud, and ordered nothing without a yes. What it got wrong: it called two scams an emergency as well, answered some questions itself that it was meant to ask a shop or a driver, took a reminder's Sunday for a Monday, named the wrong state flower, and at times dropped or postponed a call. [evals/results.json](evals/results.json) lists every miss.
 
 Run them with `uv run evals/run.py .env OUT_FOLDER held`.
 

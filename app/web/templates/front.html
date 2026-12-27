@@ -5,7 +5,7 @@
 <div class="deep"><div class="in"><div class="top">{% include "logo.html" %}<a href="/login">Log in</a></div>
 <div class="hero"><div><h1>They ring one number. It gets done.</h1><p>An assistant for older people that works on any phone. They say what they need, in their own language. It rings the shop, the clinic or the electrician, and rings them back.</p>
 {% if our_number() %}<a class="num" href="tel:{{ our_number() | replace(" ", "") }}">{{ our_number() }}</a>{% endif %}<small>No app and nothing to learn</small>
-<div class="btns"><a class="btn" href="/join/family">Set it up for someone</a><a class="btn line" href="/join/provider">Join as a shop or service</a></div></div>
+<div class="btns">{% if demo %}<form method="post" action="/login"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="login" value="{{ demo[0] }}"><input type="hidden" name="password" value="{{ demo[1] }}"><button>See the demo</button></form>{% endif %}<a class="btn{% if demo %} line{% endif %}" href="/join/family">Set it up for someone</a><a class="btn line" href="/join/provider">Join as a shop or service</a></div></div>
 <svg viewBox="0 0 520 430" role="img" aria-label="A red dial telephone on a table"><defs>
 <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ee4b3a"/><stop offset="1" stop-color="#b8231f"/></linearGradient></defs>
 <circle cx="300" cy="190" r="178" fill="#fdf1d3"/><circle cx="300" cy="190" r="118" fill="#fbe5b0"/>
