@@ -20,6 +20,7 @@ from app.contracts import (
     Decision,
     ErrandDraft,
     ErrandType,
+    ErrandView,
     Evidence,
     Item,
     MemoryDraft,
@@ -49,7 +50,7 @@ class SarvamModels:
 
     def understand(self, text: str, state: AgentState) -> tuple[list[Item], list[Usage]]:
         text = hide_text(text)
-        known = {name: getattr(state, name) for name in ("contacts", "memory", "reminders", "errands")}
+        known = _her_records(state)
         saved, usage = self.client.fill(
             "understand",
             _prompt("understand", _types()),
@@ -220,8 +221,31 @@ def _now(now: datetime) -> str:
     return f"Now: {now:%A} {now:%Y-%m-%dT%H:%M}. Next days: {week}"
 
 
-def _her_records(inp: ReadInput) -> dict[str, list]:
-    return {name: getattr(inp, name) for name in ("contacts", "memory", "reminders", "errands")}
+def _her_records(inp: ReadInput | AgentState) -> dict[str, list]:
+    records = {name: getattr(inp, name) for name in ("contacts", "memory", "reminders")}
+    return records | {"errands": [errand for errand in inp.errands if not errand.outcome]}
+
+
+def _settled(errands: list[ErrandView]) -> list[str]:
+    """What they are being told about. It cannot be changed: a yes to something else is a new errand."""
+    return [
+        "A settled request: "
+        + _plain(
+            json.dumps(
+                {
+                    "kind": errand.kind,
+                    "goal": errand.goal,
+                    "details": errand.details,
+                    "place": errand.contact_name,
+                    "result": errand.outcome,
+                    "they said": getattr(errand, "answer", None),
+                },
+                ensure_ascii=False,
+            )
+        )
+        for errand in errands
+        if errand.outcome
+    ]
 
 
 def _known(records: dict[str, list]) -> list[str]:
@@ -257,7 +281,7 @@ def _call(inp: ReadInput) -> str:
         )
         about.append("Rules: " + " ".join(inp.errand_type.guidance))
     if inp.person_name and inp.purpose in (*HER_CALLS, "inbound"):
-        about += _known(_her_records(inp))
+        about += [*_known(_her_records(inp)), *_settled(inp.errands)]
     lines = []
     for number, turn in enumerate(inp.turns, 1):
         both = [t for t in dict.fromkeys((turn.original, turn.english)) if t]

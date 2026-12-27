@@ -344,3 +344,26 @@ def test_the_models_are_told_the_dates_of_the_coming_week():
     fake.understand("Hello", STATE)
     assert "Now: Monday 2027-01-04T10:00. Next days: Tuesday 2027-01-05" in fake.client.seen[0]
     assert "Monday 2027-01-11" in fake.client.seen[0]
+
+
+def test_a_settled_request_is_shown_as_settled_and_cannot_be_changed():
+    """They were told that only 10:30 is free. "Book that" is a new errand: the old one is over."""
+    old = {"kind": "appointment", "started_by": "person", "goal": "See the eye doctor"}
+    ran_out = ErrandView(id=7, outcome="refused", contact_name="Hill Clinic", **old)
+    going_on = ErrandView(id=8, **old)
+    change = {
+        "type": "change",
+        "text": "book it",
+        "quote": "Yes, book it.",
+        "change": {"action": "update", "errand_id": 7, "details": {"preferred_time": "10:30"}},
+    }
+    m = models(SaveCallWithHer={}, SaveWishes={"items": [change]})
+    reading = m.read(
+        call("tell_elder", "Only half past ten is free.", "Yes, book it.", errands=[ran_out, going_on])
+    )
+    assert reading.items == [] or reading.items[0].change.errand_id != 7
+    text = next(seen for seen in m.client.seen if "A settled request" in seen)
+    [settled] = [line for line in text.splitlines() if line.startswith("A settled request")]
+    assert "See the eye doctor" in settled and "Hill Clinic" in settled and "refused" in settled
+    [open_ones] = [line for line in text.splitlines() if line.startswith("Their open errands")]
+    assert '"id": 8' in open_ones and '"id": 7' not in open_ones

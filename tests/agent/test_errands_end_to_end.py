@@ -6,10 +6,10 @@ from datetime import timedelta
 
 import pytest
 
-from app import actions, clock, errand_types
+from app import actions, clock, errand_types, providers
 from app.agent import loop
 from app.config import settings
-from app.contracts import Answer, Change, Item, ModelUnavailable, Usage
+from app.contracts import Answer, Change, ErrandDraft, Item, ModelUnavailable, Usage
 from scripts import demo_shops
 from tests.agent.phone import USAGE, sensible
 from tests.agent.world import World
@@ -420,3 +420,15 @@ def test_a_medicine_that_runs_out_is_raised_first_by_us_and_ordered_on_a_yes(tow
     assert town.rang[1][1]["speaking_to"] == "Blue Lane Pharmacy"
     town.answer("tell_elder")
     town.quiet()
+
+
+def test_among_places_of_one_kind_the_one_whose_name_fits_is_rung(town):
+    for asked, place in (
+        ("eye doctor", "Clear Sight Eye Clinic"),
+        ("dentist, dental check", "Gentle Smile Dental Clinic"),
+    ):
+        draft = ErrandDraft(
+            kind="appointment", goal="Book a visit", details={"with_whom": asked}, wants="booking"
+        )
+        number = providers.number_for(town.tx, town.w.her, draft)
+        assert town.w.one("select name from providers where phone = %s", number) == place

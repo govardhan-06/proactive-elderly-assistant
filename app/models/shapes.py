@@ -29,7 +29,9 @@ class ErrandWish(Fill):
         " only want to know something, such as a price",
     )
     condition: str | None = Field(
-        None, description="only if they set one, in their words: 'only if it is under 500 rupees'"
+        None,
+        description="only if they would rather have nothing than go without it: 'only if it is under 500"
+        " rupees'. What they would like, such as a time that suits them, goes in details",
     )
     forbidden: bool = Field(
         False, description="money transfer, bank account, loan, password or emergency service"

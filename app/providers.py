@@ -281,6 +281,7 @@ def _best(rows: list[dict[str, Any]], errand: ErrandView | ErrandDraft) -> dict[
         return min(named, key=lambda row: (len(_name(row["name"])), row["used_at"] is None, row["id"]))
     if errand.wants == "message":  # it is for the one they named, and for nobody else
         return None
+    wanted = _stems(" ".join([errand.goal, *errand.details.values()])) - FILLER
     for text in (errand.contact_name or "", errand.kind, " ".join([errand.goal, *errand.details.values()])):
         said = _stems(text)
         hits = {kind: len(said & _stems(words)) for kind, (_, words) in KINDS.items()}
@@ -292,6 +293,7 @@ def _best(rows: list[dict[str, Any]], errand: ErrandView | ErrandDraft) -> dict[
                 key=lambda r: (
                     -hits[r["kind"]],
                     order.index(r["kind"]),
+                    -len(wanted & _stems(r["name"])),  # an eye clinic for the eye doctor
                     r["used_at"] is None,
                     -r["score"],
                     r["id"],

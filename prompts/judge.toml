@@ -46,7 +46,7 @@ no = "They refused, only had something else, said they would see, or the line wa
 
 [questions.wish_new]
 ask = "In this call, did the elderly person ask for this as something new: {wish}"
-yes = "They asked for it, and it is separate from the errand this call was about"
+yes = "They asked for it, and it is separate from the errand this call was about; or nothing had come of a settled request, and they now ask for it again or for what was offered instead"
 no = "It is the errand this call was about, the answer to a question AGENT asked about it, something AGENT said it would do or share, something they took back, or something they never asked for"
 
 [questions.advice]
