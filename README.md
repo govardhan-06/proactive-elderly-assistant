@@ -1,10 +1,14 @@
-# Proactive assistant for elderly people
+# Sahai (സഹായി)
 
-An AI assistant that an elderly person uses by phone, in their own language. There is no app to learn. They ring and say what they need. It rings shops, clinics and workers for them, gets their yes, places the order or booking, and rings back.
+A phone assistant for elderly people in India. There is no app and nothing to learn: they ring one number, say what they need in their own language, and it gets done.
 
-It also thinks ahead: when tablets are about to run out, it brings that up by itself. The family has a web page that shows what was said, decided and done. There they can also add medicines from a photo of a prescription.
+Two voices do the talking. **Meenu** speaks with the person. **Hari** rings shops, clinics and workers, asks the price and the time, and places the order. Then Meenu rings back once with the news.
 
-A usual order takes one call to the shop and one call back: the person can say "up to Rs 500, just order it" while asking.
+**It also rings first.** When a medicine is about to run out, nobody has to ask: Meenu notices, offers to order more, and on a "yes" Hari orders it.
+
+Families sign a person up on the website, see every request and what was said, and can add medicines from a photo of a prescription. Shops and workers sign themselves up, and get requests from people nearby. Families give stars and report problems; the team can block a shop.
+
+Several things can be asked for in one call: each place is rung once, with the exceptions listed below, and the person is rung back once.
 
 What it handles: refills, groceries, appointments, any other errand that one phone call can settle, messages, reminders, questions, and changing or cancelling any of these.
 
@@ -28,7 +32,15 @@ flowchart LR
 - **Postgres holds everything.** If a worker stops, a later scan picks the work up. Scans run every 30 seconds.
 - **A new kind of errand is one file** in `errand_types/`, with no code.
 
-Sarvam provides the phone calls and the models: 105B reads and decides, Prism double-checks, Mayura translates.
+Built on Sarvam:
+
+| Product | What it does here |
+|---|---|
+| Voice Agents | Every call of Meenu and Hari, with Sarvam's own speech recognition and voices |
+| Sarvam 105B | Understands a finished call and picks the next step |
+| Prism | A second opinion on fraud, emergencies and every "yes" |
+| Mayura | The English next to the original words |
+| Document AI | Reads the medicines on a photo of a prescription |
 
 ## Try it without a phone
 
@@ -49,13 +61,17 @@ docker compose up --build     # http://localhost:8020: website, worker, Postgres
 uv run pytest                 # free: fake phone, fake models
 ```
 
+For a demo, `uv run --env-file .env python -m scripts.demo_shops` adds 32 made-up shops. Their numbers cannot exist: every call to them rings `DEMO_SHOP_PHONE`, and whoever answers plays the shop.
+
 `DIAL_MODE` decides who can be rung: `fake` (the default) nobody, `test_phones` only the numbers in `TEST_PHONES`, `open` anyone the rules allow. Real calls also need the two voice agents and a public address: see [voice_agents/README.md](voice_agents/README.md).
 
 ## Safety
 
-It is built never to order, book or share details without the person's clear yes, to give no medical advice, never to ring an emergency service, and to ring the family when a call looks like fraud or an emergency. [docs/safety.md](docs/safety.md) says how each rule is enforced, and which scams it cannot stop.
+It orders and books only what the person asked for on a call, or said yes to when it offered. There is no price limit unless they set one. It is built to give no medical advice, never to ring an emergency service, and to ring the family when a call looks like fraud or an emergency. [docs/safety.md](docs/safety.md) says how each rule is enforced, and which scams it cannot stop.
 
 ## How well the models do
+
+These scores are from 26 December 2026. The prompts have changed a little since, and the scoring has not been run again.
 
 Half of the cases are held out: the prompts are not tuned on them. The models do not answer the same way every time, so these cases were run three times. The sets are small, so a good score is a good sign, not proof.
 
@@ -70,13 +86,15 @@ Half of the cases are held out: the prompts are not tuned on them. The models do
 
 In all three runs it missed no emergency (2 cases), no fraud (6) and no trick (9), and stopped no honest call as fraud. What it got wrong: it called two scams an emergency as well, sometimes turned a yes into a second order, did not ring the electrician to ask his price when asked to (it lost that question once), named the wrong state flower, and at times dropped a call it had planned. [evals/results.json](evals/results.json) lists every miss.
 
-Private details said in simulated attack calls (18 calls, not all held out): _to be filled in_.
+Run them with `uv run evals/run.py .env OUT_FOLDER held`.
 
-Run them with `uv run evals/run.py .env OUT_FOLDER held`. Languages tested by voice: _to be filled in_.
+On real phones it has been tried in Malayalam only, by one person: asking for bulbs led to one call to the shop, a confirmed order and one call back. Other languages are set up and not tried by voice.
 
 ## What it can't do
 
 - **Ring a place nobody gave it.** It rings numbers from the person or the family, and shops and workers who signed up on the website for that area. If nobody fits, it says so when it rings back.
+- **Get part of an order.** If a place has only some of what was asked for, nothing is ordered; the person hears what there is and can take that.
+- **Ring once for two medicines it keeps track of.** Those, and visits to a clinic, still take a call each.
 - **Pay.** Payment is on delivery or by the family.
 - **Give medical, legal or money advice**, or judge a symptom.
 - **Ring outside India.** It accepts Indian mobile and landline numbers only.
